@@ -16,7 +16,7 @@ KNOWN_SECTION_PATTERN = re.compile(
     re.IGNORECASE,
 )
 NUMBERED_SECTION_PATTERN = re.compile(
-    r"^(?:\d+(?:\.\d+)*\.?\s+)[A-Za-z][A-Za-z0-9 ,:\-/()]{1,100}$"
+    r"^(?:\d+(?:\.\d+)*\.?\s+)[A-Z][A-Za-z0-9 ,:\-/()]{1,100}$"
 )
 APPENDIX_SECTION_PATTERN = re.compile(
     r"^appendix\s+[A-Z](?:[:.\s].{0,80})?$",
@@ -67,6 +67,8 @@ class PDFParser:
         validate_pdf_header(pdf_bytes)
         try:
             with pymupdf.open(stream=pdf_bytes, filetype="pdf") as document:
+                if document.needs_pass:
+                    raise InvalidPDFError("Invalid PDF: document is encrypted")
                 if document.page_count == 0:
                     raise InvalidPDFError("Invalid PDF: document contains no pages")
                 raw_pages = [self._extract_page_lines(page) for page in document]
@@ -107,9 +109,11 @@ class PDFParser:
                 total_chars = 0
                 for span in line.get("spans", []):
                     span_text = span.get("text", "")
-                    if not span_text or not span_text.strip():
+                    if not span_text:
                         continue
                     parts.append(span_text)
+                    if not span_text.strip():
+                        continue
                     size = float(span.get("size", 0.0))
                     if size > max_size:
                         max_size = size

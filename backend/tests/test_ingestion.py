@@ -147,6 +147,59 @@ def test_pdf_parser_rejects_corrupt_or_non_pdf_bytes() -> None:
         parser.parse_bytes(b"%PDF-1.7\ncompletely broken body bytes")
 
 
+def test_pdf_parser_whitespace_spans_encrypted_and_lowercase_numbers() -> None:
+    parser = PDFParser()
+
+    encrypted_doc = pymupdf.open()
+    enc_page = encrypted_doc.new_page()
+    enc_page.insert_text((72, 72), "Secret text", fontsize=10, fontname="helv")
+    encrypted_bytes = encrypted_doc.tobytes(
+        encryption=pymupdf.PDF_ENCRYPT_AES_256,
+        owner_pw="owner-pw",
+        user_pw="user-pw",
+    )
+    encrypted_doc.close()
+    with pytest.raises(InvalidPDFError):
+        parser.parse_bytes(encrypted_bytes)
+
+    doc = pymupdf.open()
+    page = doc.new_page()
+    page.insert_text((72, 72), "2 Method", fontsize=13, fontname="hebo")
+    page.insert_text((72, 96), "16 layers in our encoder stack", fontsize=10, fontname="helv")
+    page.insert_text((72, 114), "Following line stays in method.", fontsize=10, fontname="helv")
+    pdf_bytes = doc.tobytes()
+    doc.close()
+
+    parsed = parser.parse_bytes(pdf_bytes)
+    assert [s.title for s in parsed[0].sections] == ["2 Method"]
+    assert "16 layers in our encoder stack" in parsed[0].sections[0].text
+    assert "Following line stays in method." in parsed[0].sections[0].text
+
+    class FakePage:
+        def get_text(self, mode: str) -> dict:
+            assert mode == "dict"
+            return {
+                "blocks": [
+                    {
+                        "type": 0,
+                        "lines": [
+                            {
+                                "spans": [
+                                    {"text": "Hello", "size": 10.0, "font": "helv", "flags": 0},
+                                    {"text": " ", "size": 10.0, "font": "helv", "flags": 0},
+                                    {"text": "world", "size": 10.0, "font": "helv", "flags": 0},
+                                ]
+                            }
+                        ],
+                    }
+                ]
+            }
+
+    lines = parser._extract_page_lines(FakePage())
+    assert len(lines) == 1
+    assert lines[0].text == "Hello world"
+
+
 def test_chunker_produces_deterministic_passage_ids_and_respects_bounds() -> None:
     parser = PDFParser()
     pages = parser.parse_bytes(build_sample_pdf_bytes())
@@ -188,11 +241,11 @@ def test_normalize_arxiv_id_rejects_traversal_and_invalid_values() -> None:
 
 async def test_arxiv_client_retries_and_validates_pdf() -> None:
     valid_pdf = build_sample_pdf_bytes()
-    attempts = {"meta": 0, "pdf": 0}
+    attempts: dict[str, int] = {}
 
     def handler(request: httpx.Request) -> httpx.Response:
         if request.url.host == "export.arxiv.org":
-            attempts["meta"] += 1
+            attempts["meta"] = attempts.get("meta", 0) + 1
             if attempts["meta"] == 1:
                 return httpx.Response(503, text="Service Unavailable")
             assert request.url.path == "/api/query"
@@ -204,14 +257,15 @@ async def test_arxiv_client_retries_and_validates_pdf() -> None:
             return httpx.Response(200, text=xml, headers={"content-type": "application/atom+xml"})
 
         if request.url.host == "arxiv.org":
-            attempts["pdf"] += 1
-            if request.url.path == "/pdf/1706.03762.pdf":
-                if attempts["pdf"] == 1:
+            path = request.url.path
+            attempts[path] = attempts.get(path, 0) + 1
+            if path == "/pdf/1706.03762.pdf":
+                if attempts[path] == 1:
                     return httpx.Response(429, text="Too Many Requests")
                 return httpx.Response(200, content=valid_pdf)
-            if request.url.path == "/pdf/2005.11401.pdf":
+            if path == "/pdf/2005.11401.pdf":
                 return httpx.Response(200, content=b"<html>not a pdf</html>")
-            if request.url.path == "/pdf/2005.11402.pdf":
+            if path == "/pdf/2005.11402.pdf":
                 return httpx.Response(200, content=b"%PDF-1.7" + b"0" * 1024)
             return httpx.Response(404, text="Not Found")
 
@@ -253,6 +307,7 @@ async def test_arxiv_client_retries_and_validates_pdf() -> None:
         )
         downloaded = await large_client.download_pdf("1706.03762")
         assert downloaded == valid_pdf
+        assert attempts["/pdf/1706.03762.pdf"] == 2
 
 
 async def test_pipeline_ingests_idempotently_and_bumps_corpus_version(db_session) -> None:
@@ -359,6 +414,49 @@ async def test_pipeline_rolls_back_chunks_on_failure_and_recovers_on_retry(db_se
         await db_session.execute(select(func.count(Chunk.id)).where(Chunk.paper_id == recovered.id))
     ).scalar_one()
     assert recovered_chunks >= 3
+
+
+async def test_pipeline_embeds_before_db_writes_and_guards_missing_arxiv_client(
+    db_session,
+) -> None:
+    pdf_bytes = build_sample_pdf_bytes()
+    jobs_before = (await db_session.execute(select(func.count(IngestionJob.id)))).scalar_one()
+    unconfigured_pipeline = IngestionPipeline(
+        session=db_session,
+        embedder=DeterministicEmbedder(),
+        arxiv_client=None,
+    )
+    with pytest.raises(RuntimeError, match="ArxivClient is not configured"):
+        await unconfigured_pipeline.ingest_arxiv_ids(["2102.00001"])
+    jobs_after = (await db_session.execute(select(func.count(IngestionJob.id)))).scalar_one()
+    assert jobs_after == jobs_before
+
+    call_order: list[str] = []
+    delegate = DeterministicEmbedder()
+
+    class InspectingEmbedder:
+        def embed_texts(self, texts: list[str]) -> list[list[float]]:
+            call_order.append("embed_texts")
+            return delegate.embed_texts(texts)
+
+    pipeline = IngestionPipeline(
+        session=db_session,
+        embedder=InspectingEmbedder(),
+        chunker=SectionAwareChunker(chunk_size=240, chunk_overlap=40),
+    )
+    original_prepare = pipeline._prepare_paper_row
+
+    async def tracked_prepare(**kwargs):
+        call_order.append("prepare_paper_row")
+        return await original_prepare(**kwargs)
+
+    pipeline._prepare_paper_row = tracked_prepare
+    await pipeline.ingest_pdf_bytes(
+        pdf_bytes=pdf_bytes,
+        arxiv_id="2102.00002",
+        title="Ordering Check",
+    )
+    assert call_order == ["embed_texts", "prepare_paper_row"]
 
 
 async def test_pipeline_rejects_invalid_and_oversized_pdf_before_db_write(db_session) -> None:
@@ -511,6 +609,13 @@ async def test_papers_api_upload_validation_pagination_and_jobs(db_session) -> N
                 data={"arxiv_id": "2301.00001", "title": "Broken"},
             )
             assert bad_upload.status_code == 422
+
+            bad_id_upload = await api_client.post(
+                "/api/v1/papers/ingest/upload",
+                files={"file": ("valid.pdf", pdf_bytes, "application/pdf")},
+                data={"arxiv_id": "../../etc/passwd", "title": "Bad ID"},
+            )
+            assert bad_id_upload.status_code == 422
 
             oversized_upload = await api_client.post(
                 "/api/v1/papers/ingest/upload",

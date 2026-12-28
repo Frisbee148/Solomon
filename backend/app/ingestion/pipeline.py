@@ -75,6 +75,23 @@ class IngestionPipeline:
             raise InvalidPDFError("Invalid PDF: document contains no extractable text")
 
         try:
+            texts = [draft.text for draft in drafts]
+            vectors = await asyncio.to_thread(self._embedder.embed_texts, texts)
+            self._validate_embeddings(vectors, len(drafts))
+        except Exception as exc:
+            await self._record_paper_failure(
+                arxiv_id=canonical_id,
+                title=resolved_title,
+                abstract=abstract,
+                authors=resolved_authors,
+                categories=resolved_categories,
+                published_at=published_at,
+                pdf_url=pdf_url,
+                error_message=str(exc),
+            )
+            raise
+
+        try:
             paper = await self._prepare_paper_row(
                 existing=existing,
                 arxiv_id=canonical_id,
@@ -87,10 +104,6 @@ class IngestionPipeline:
                 page_count=len(pages),
             )
             await self._session.execute(delete(Chunk).where(Chunk.paper_id == paper.id))
-            texts = [draft.text for draft in drafts]
-            vectors = await asyncio.to_thread(self._embedder.embed_texts, texts)
-            self._validate_embeddings(vectors, len(drafts))
-
             chunks = [
                 Chunk(
                     paper_id=paper.id,
@@ -113,8 +126,6 @@ class IngestionPipeline:
             paper.error_message = None
             await self._corpus_state.bump_corpus_version()
             await self._session.commit()
-            await self._session.refresh(paper)
-            return paper
         except Exception as exc:
             await self._session.rollback()
             await self._record_paper_failure(
@@ -129,8 +140,25 @@ class IngestionPipeline:
             )
             raise
 
+        await self._session.refresh(paper)
+        return paper
+
     async def ingest_arxiv_ids(self, arxiv_ids: list[str]) -> IngestionJob:
         normalized_ids = list(dict.fromkeys(normalize_arxiv_id(item) for item in arxiv_ids))
+        already_indexed: set[str] = set()
+        pending_ids: list[str] = []
+        if normalized_ids:
+            indexed_result = await self._session.execute(
+                select(Paper.arxiv_id).where(
+                    Paper.arxiv_id.in_(normalized_ids),
+                    Paper.ingestion_status == "indexed",
+                )
+            )
+            already_indexed = set(indexed_result.scalars().all())
+            pending_ids = [item for item in normalized_ids if item not in already_indexed]
+            if pending_ids and self._arxiv_client is None:
+                raise RuntimeError("ArxivClient is not configured for arXiv ingestion")
+
         job = IngestionJob(
             status="processing",
             requested_arxiv_ids=normalized_ids,
@@ -148,23 +176,12 @@ class IngestionPipeline:
             await self._session.commit()
             return job
 
-        indexed_result = await self._session.execute(
-            select(Paper.arxiv_id).where(
-                Paper.arxiv_id.in_(normalized_ids),
-                Paper.ingestion_status == "indexed",
-            )
-        )
-        already_indexed = set(indexed_result.scalars().all())
-        pending_ids = [item for item in normalized_ids if item not in already_indexed]
-
         metadata_by_id: dict[str, ArxivPaperMeta] = {}
         error_log: list[dict[str, str]] = []
         processed_count = 0
         failed_count = 0
 
         if pending_ids:
-            if self._arxiv_client is None:
-                raise RuntimeError("ArxivClient is not configured for arXiv ingestion")
             try:
                 metas = await self._arxiv_client.fetch_metadata(pending_ids)
                 metadata_by_id = {meta.arxiv_id: meta for meta in metas}
