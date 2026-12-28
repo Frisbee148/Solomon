@@ -58,9 +58,9 @@ Consolidated from [README.md](file:///home/casp1an/Code/Solomon/README.md) and t
 - [x] Provisioned Prometheus config and Grafana dashboard JSON
 
 ## M7 — Evaluation Framework & Versioned Dataset (Task 7)
-- [ ] Mathematically verified `Precision@K`, `Recall@K`, `HitRate@K`, `MRR@K`, `nDCG@K`, `MAP@K` for `K in [5, 10, 20, 50]`
-- [ ] Versioned 200–300 question dataset (`data/eval/v1/`) split into `dev` and `test` across all 11 required categories
-- [ ] Explicit provenance markers (`curated_verified` / `human_verified` vs `unverified_generated`)
+- [x] Mathematically verified `Precision@K`, `Recall@K`, `HitRate@K`, `MRR@K`, `nDCG@K`, `MAP@K` for `K in [5, 10, 20, 50]`
+- [x] Versioned 200–300 question dataset tooling (`dev` and `test` splits across all 11 required categories; `data/eval/v1/` built in M10)
+- [x] Explicit provenance markers (`curated_verified` / `human_verified` vs `unverified_generated`)
 
 ## M8 — RAGAS Integration, Checkpointed Experiment Runner & Comparison APIs (Task 8)
 - [ ] RAGAS integration (`faithfulness`, `answer_relevancy`, `answer_correctness`, `context_precision`, `context_recall`) preserving `null` on upstream quota/API failures

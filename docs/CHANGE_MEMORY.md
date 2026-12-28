@@ -137,3 +137,20 @@ Git-backed chronological record of architectural milestones, changes, rationale,
   - Stamped `a828b27` on the Task 6 entry above.
 - **Why:** Prevent failed/incomplete LLM calls from distorting `cost_per_query_usd`/`priced_request_count` with fake `0`s, avoid prematurely warming components on failed requests or missing first LLM cold starts on retrieval-cache hits, prevent unexecuted `0.0` stage latencies from polluting histograms/percentiles, and keep DI failures and test logger state explicit and isolated.
 - **Verification:** TDD RED (4 new tests failed) -> GREEN (`uv run pytest backend/tests -v`: 69 passed in 4.78s, 0 warnings), `uv run ruff check backend/` (`All checks passed!`), and zero-comment scan (`ZERO_COMMENT_SCAN_OK (py=55, yaml=4, json=1)`).
+
+## `1d8dc24` — Janitor Gate #2 — Cleanup Across Generation and Observability
+- **What:**
+  - `backend/app/generation/service.py`: simplified `_base_latencies()` initialization using `dict.fromkeys(GENERATION_STAGE_LATENCY_KEYS, 0.0)`.
+  - `backend/tests/test_observability.py`: hoisted `import re` from inside `test_infra_provisioning_files_match_metrics_registry()` to top-level imports.
+  - `docs/CHANGE_MEMORY.md`: stamped `6fba454` on Task 1 Fix Round 1 and `bc23be7` on Task 6 Fix Round 1 headings.
+- **Why:** Keep Tasks 4–6 free of minor duplication, inline imports, and unstamped history entries before starting Task 7.
+
+## Task 7 — Retrieval Evaluation Metrics & Versioned 240-Question Dataset Tooling
+- **What:**
+  - Added comment-free evaluation package under `backend/app/evaluation/`: `retrieval_metrics.py` (`RetrievalMetricSuite`, `DEFAULT_KS = (5, 10, 20, 50)`, `METRIC_NAMES`) implementing exact `precision@k`, `recall@k`, `hit_rate@k`, `mrr@k`, `ndcg@k`, and `map@k` with first-rank deduplication, `0.0` for empty `retrieved_ids` when `relevant_ids` is non-empty, `None` for empty `relevant_ids`, and finite-only `aggregate()` excluding `None` denominators cleanly (never `NaN`, `ZeroDivisionError`, or fake `0.0`).
+  - Added `backend/app/evaluation/dataset.py` (`EvalCategory` with all 11 required categories, `LabelStatus` with `curated_verified`/`unverified_generated`/`human_verified`, strict Pydantic v2 `EvalSample` with `extra="forbid"`, `MalformedEvalSampleError`, `normalize_question`, and `EvalDatasetLoader` with path-traversal protection, split/version integrity checks, disjoint `dev`/`test` ID and normalized-question enforcement, `manifest.json` summaries, and `promote_samples()`).
+  - Added CLI scripts under `backend/scripts/`: `ingest_corpus.py` (26 curated landmark arXiv CS/ML IDs, `--arxiv-ids`/`--limit`, wired to `IngestionPipeline` + `SentenceTransformerEmbedder`) and `build_eval_dataset.py` (deterministic 240-question `80 dev`/`160 test` builder across all 11 categories matching 44 curated templates against indexed PostgreSQL passages as `curated_verified`, filling remaining slots as `unverified_generated`, and supporting `--promote-ids`).
+  - Added TDD suite `backend/tests/test_retrieval_metrics.py` (7 tests) verifying hand-computed IR values, deduplication, nullable aggregation, strict JSONL/overlap validation, promotion, and DB-fixture execution of `ingest_corpus.py` and `build_eval_dataset.py` (no live arXiv calls).
+  - Updated `FILE_ROLES.md`, `docs/ROADMAP.md` (M7 tooling checked off; `data/eval/v1/` population remains tracked in M10), and stamped `1d8dc24` for Janitor Gate #2 above.
+- **Why:** Establish mathematically verified IR scoring and reproducible, provenance-tracked, disjoint 240-question evaluation dataset tooling ahead of Task 8's checkpointed experiment runner and Task 10's live corpus ingestion.
+- **Verification:** TDD RED (`ModuleNotFoundError: No module named 'app.evaluation'`) -> GREEN (`uv run pytest backend/tests -v`: 76 passed, 0 warnings), `uv run ruff check backend/` (`All checks passed!`), AST/tokenize zero-comment and zero-docstring scan, and exact `FILE_ROLES.md` parity with `git ls-files`.
