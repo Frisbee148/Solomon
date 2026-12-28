@@ -1,0 +1,61 @@
+from app.generation.circuit_breaker import (
+    CircuitBreaker,
+    CircuitBreakerOpenError,
+    CircuitState,
+)
+from app.generation.llm_client import (
+    LLMClientProtocol,
+    LLMConfigurationError,
+    LLMError,
+    LLMProviderError,
+    LLMResponse,
+    LLMTimeoutError,
+    OpenAICompatLLMClient,
+    StreamEvent,
+)
+from app.generation.prompts import (
+    ABSTENTION_PHRASE,
+    SYSTEM_PROMPT,
+    CitationRecord,
+    build_citations_from_answer,
+    build_rag_messages,
+    extract_cited_markers,
+    format_citation_marker,
+    format_context_block,
+    is_abstention_text,
+)
+from app.generation.service import (
+    GENERATION_STAGE_LATENCY_KEYS,
+    RAGAnswer,
+    RAGGenerationService,
+    RAGStreamEvent,
+    RetrieverProtocol,
+)
+
+__all__ = [
+    "ABSTENTION_PHRASE",
+    "GENERATION_STAGE_LATENCY_KEYS",
+    "SYSTEM_PROMPT",
+    "CircuitBreaker",
+    "CircuitBreakerOpenError",
+    "CircuitState",
+    "CitationRecord",
+    "LLMClientProtocol",
+    "LLMConfigurationError",
+    "LLMError",
+    "LLMProviderError",
+    "LLMResponse",
+    "LLMTimeoutError",
+    "OpenAICompatLLMClient",
+    "RAGAnswer",
+    "RAGGenerationService",
+    "RAGStreamEvent",
+    "RetrieverProtocol",
+    "StreamEvent",
+    "build_citations_from_answer",
+    "build_rag_messages",
+    "extract_cited_markers",
+    "format_citation_marker",
+    "format_context_block",
+    "is_abstention_text",
+]

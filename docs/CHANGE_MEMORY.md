@@ -69,3 +69,21 @@ Git-backed chronological record of architectural milestones, changes, rationale,
   - Stamped `48e0a74` on the Task 3 entry above.
 - **Why:** Keep FastAPI's event loop non-blocking during full-corpus BM25 rebuilds, prevent snapshot downgrade/thrashing under concurrent version bumps, prevent `NaN` cosine distances from breaking JSON responses, and keep roadmap claims strictly accurate.
 - **Verification:** TDD RED (2 new tests failed: tokenization on main thread, `score=nan` returned) -> GREEN (`uv run pytest backend/tests -v`: 36 passed, 0 warnings), `uv run ruff check backend/`, and zero-comment scan.
+
+## `de78d7e` — Janitor Gate #1 — Cleanup Across Ingestion and Retrieval
+- **What:**
+  - `backend/app/ingestion/__init__.py`: reordered `__all__` exports consistently.
+  - `backend/app/retrieval/orchestrator.py`: simplified `reranker` toggle check to eliminate redundant `rerank_enabled` boolean and `self._reranker is None` guard.
+  - `backend/app/retrieval/query_optimizer.py`: returned sorted normalized arXiv IDs directly without unnecessary intermediate variable.
+  - `backend/tests/test_retrieval.py`: removed unused `get_db_session` import and dependency override in `test_retrieve_api_endpoint_and_validation`.
+  - `docs/CHANGE_MEMORY.md`: stamped `defbed6` on the Task 3 Fix Round 1 heading.
+- **Why:** Keep Tasks 1–3 free of redundant logic, unused test overrides, and export ordering drift before starting Task 4.
+
+## Task 4 — OpenAI-Compatible Async LLM Client, Circuit Breaker, Streaming TTFT & RAG Query API
+- **What:**
+  - Added comment-free generation package under `backend/app/generation/`: `circuit_breaker.py` (`CircuitState`, `CircuitBreakerOpenError`, thread-safe `CircuitBreaker` with single in-flight `HALF_OPEN` probe and `release_probe()`), `llm_client.py` (`LLMClientProtocol`, `LLMResponse`, `StreamEvent`, typed `LLMConfigurationError`/`LLMTimeoutError`/`LLMProviderError`, async `httpx` `OpenAICompatLLMClient` with Hugging Face Router primary, explicit optional Ollama fallback, lazy `hf_token` validation, exponential backoff retries on `429`/`5xx`/transport errors, and SSE streaming with exact `ttft_ms` vs `generation_ms`), `prompts.py` (`ABSTENTION_PHRASE`, `SYSTEM_PROMPT`, `CitationRecord`, `[C1]`/`[C2]` context rendering, abstention detection, and bracketed marker parsing ignoring out-of-range markers), and `service.py` (`RAGGenerationService`, `RAGAnswer`, `RAGStreamEvent`, `GENERATION_STAGE_LATENCY_KEYS`, immediate zero-LLM abstention on empty retrieval, and Task 5 `verification` hook slot).
+  - Added Pydantic v2 schemas (`backend/app/schemas/query.py`: `QueryRequest`, `CitationSchema`, `QueryResponse`) and FastAPI `/api/v1/query` router (`backend/app/api/v1/query.py`: `POST /` JSON + `POST /stream` SSE with pre-stream HTTP 502/503/504 + `Retry-After` mapping and mid-stream SSE `error` event handling); exported `query_router` and query schemas in package `__init__.py` files.
+  - Added TDD suite `backend/tests/test_generation.py` (9 tests) covering SSE `ttft_ms < generation_ms`, `429`/`503` backoff retries and non-retryable `400`, circuit breaker open/half-open/close/probe-guard recovery, timeout HTTP 504 and provider HTTP 502 mappings, empty-retrieval abstention without LLM calls, lazy `hf_token` HTTP 503 without startup crash, explicit-only Ollama fallback, grounded citation filtering and abstention detection, and mid-stream SSE error events.
+  - Updated `FILE_ROLES.md`, `docs/ROADMAP.md` (M4 checked off), and documented Janitor Gate #1 (`de78d7e`) above.
+- **Why:** Provide a resilient, non-blocking, provider-agnostic generation layer decoupled from `RetrievalOrchestrator` and ready for Task 5's `ClaimVerifier` and Task 6's observability/cost tracking.
+- **Verification:** TDD RED (`ModuleNotFoundError: No module named 'app.api.v1.query'`) -> GREEN (`uv run pytest backend/tests -v`: 45 passed, 0 warnings), `uv run ruff check backend/`, and AST/tokenize zero-comment scan.

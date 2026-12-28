@@ -36,11 +36,11 @@ Consolidated from [README.md](file:///home/casp1an/Code/Solomon/README.md) and t
 - [x] `/api/v1/retrieve` endpoint
 
 ## M4 — Grounded Generation & Resilience (Task 4)
-- [ ] Async OpenAI-compatible LLM client (Hugging Face Router primary + local Ollama optional fallback)
-- [ ] Streaming SSE generation for exact TTFT measurement
-- [ ] Per-request timeouts, exponential backoff retries on transient `429`/`5xx`, and sliding-window circuit breaker
-- [ ] Citation-grounded prompting (`[C1]`, `[C2]`, ...) with explicit abstention guidance
-- [ ] `/api/v1/query` endpoint
+- [x] Async OpenAI-compatible LLM client (Hugging Face Router primary + local Ollama optional fallback)
+- [x] Streaming SSE generation for exact TTFT measurement
+- [x] Per-request timeouts, exponential backoff retries on transient `429`/`5xx`, and threshold-based circuit breaker (`failure_threshold`, `recovery_timeout_s`)
+- [x] Citation-grounded prompting (`[C1]`, `[C2]`, ...) with explicit abstention guidance
+- [x] `/api/v1/query` endpoint
 
 ## M5 — Claim-Level Citation Verification & Research Quality Metrics (Task 5)
 - [ ] Atomic factual claim decomposition and inline citation extraction
