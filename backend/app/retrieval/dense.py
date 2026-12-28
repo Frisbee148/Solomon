@@ -1,3 +1,4 @@
+import math
 from datetime import UTC, datetime
 
 from sqlalchemy import select
@@ -48,8 +49,11 @@ class DenseRetriever:
         for chunk, paper, row_distance in rows:
             if row_distance is None or chunk.passage_id in seen:
                 continue
+            distance_val = float(row_distance)
+            if not math.isfinite(distance_val):
+                continue
             seen.add(chunk.passage_id)
-            score = 1.0 - float(row_distance)
+            score = 1.0 - distance_val
             metadata = dict(chunk.chunk_metadata) if isinstance(chunk.chunk_metadata, dict) else {}
             results.append(
                 RetrievedChunk(

@@ -579,8 +579,79 @@ async def test_metadata_filters_consistent_across_bm25_and_dense(
     )
 
     assert len(bm25_res.chunks) == 2
+    assert len(dense_res.chunks) == 2
     assert {c.arxiv_id for c in bm25_res.chunks} == {"2106.09685"}
     assert {c.arxiv_id for c in dense_res.chunks} == {"2106.09685"}
+
+
+async def test_bm25_ensure_synced_no_downgrade_and_offloads_tokenization(
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import app.retrieval.bm25 as bm25_mod
+
+    await seed_corpus(db_session)
+    main_thread_id = threading.get_ident()
+    tokenize_threads: list[int] = []
+    real_tokenize = bm25_mod.tokenize_text
+
+    def spy_tokenize(text: str) -> list[str]:
+        tokenize_threads.append(threading.get_ident())
+        return real_tokenize(text)
+
+    monkeypatch.setattr(bm25_mod, "tokenize_text", spy_tokenize)
+
+    bm25 = BM25Retriever()
+    await bm25.ensure_synced(db_session, corpus_version=5)
+    assert tokenize_threads
+    assert all(thread_id != main_thread_id for thread_id in tokenize_threads)
+    assert bm25._snapshot is not None
+    assert bm25._snapshot.corpus_version == 5
+    original_snapshot = bm25._snapshot
+
+    class FailingSession:
+        async def execute(self, *_args, **_kwargs):
+            raise AssertionError("stale corpus_version must not re-query DB")
+
+    await bm25.ensure_synced(FailingSession(), corpus_version=4)
+    assert bm25._snapshot is original_snapshot
+    assert bm25._snapshot.corpus_version == 5
+
+
+async def test_dense_retriever_skips_nan_cosine_distance_for_zero_vector(
+    db_session: AsyncSession,
+) -> None:
+    paper = Paper(
+        arxiv_id="2402.00001",
+        title="Zero Vector Paper",
+        abstract="",
+        authors=[],
+        categories=["cs.LG"],
+        published_at=datetime(2024, 2, 1, tzinfo=UTC),
+        ingestion_status="indexed",
+    )
+    db_session.add(paper)
+    await db_session.flush()
+    text = "Zero magnitude embedding edge case."
+    db_session.add(
+        Chunk(
+            paper_id=paper.id,
+            passage_id="2402.00001:p1:c0",
+            chunk_index=0,
+            page_number=1,
+            section_title="Abstract",
+            char_start=0,
+            char_end=len(text),
+            text=text,
+            token_count=5,
+            embedding=[0.0] * 384,
+            chunk_metadata={},
+        )
+    )
+    await db_session.flush()
+
+    results = await DenseRetriever(db_session).search(make_topic_vector("attention"), top_k=5)
+    assert results == []
 
 
 async def test_missing_paper_metadata_and_small_corpus_bm25(db_session: AsyncSession) -> None:

@@ -26,7 +26,7 @@ Consolidated from [README.md](file:///home/casp1an/Code/Solomon/README.md) and t
 
 ## M3 — Hybrid Retrieval Engine (Task 3)
 - [x] In-process CPU `BAAI/bge-small-en-v1.5` (384-dim) embedder and `cross-encoder/ms-marco-MiniLM-L-6-v2` reranker
-- [x] `bm25` (Okapi BM25 via `rank-bm25` + `tsvector` support)
+- [x] `bm25` (Okapi BM25 via `rank-bm25` with corpus-version sync and metadata filtering)
 - [x] `dense` (`pgvector` HNSW cosine search)
 - [x] `hybrid` (min-max normalized linear combination)
 - [x] `hybrid_rrf` (Reciprocal Rank Fusion, `k=60`)

@@ -23,6 +23,20 @@ def tokenize_text(text: str) -> list[str]:
 
 
 @dataclass(frozen=True)
+class _RawChunkRow:
+    passage_id: str
+    paper_id: str
+    arxiv_id: str
+    title: str
+    page_number: int
+    section_title: str
+    text: str
+    metadata: dict[str, Any]
+    categories: frozenset[str]
+    published_year: int | None
+
+
+@dataclass(frozen=True)
 class _IndexedChunk:
     passage_id: str
     paper_id: str
@@ -44,10 +58,9 @@ class _BM25Snapshot:
     docs: tuple[_IndexedChunk, ...]
 
 
-def _build_indexed_chunk(chunk: Chunk, paper: Paper | None) -> tuple[_IndexedChunk, list[str]]:
+def _extract_raw_row(chunk: Chunk, paper: Paper | None) -> _RawChunkRow:
     section_title = chunk.section_title or ""
     text = chunk.text or ""
-    combined_tokens = tokenize_text(f"{section_title} {text}")
     arxiv_id = paper.arxiv_id if paper is not None and paper.arxiv_id else ""
     title = paper.title if paper is not None and paper.title else ""
     categories = (
@@ -64,7 +77,7 @@ def _build_indexed_chunk(chunk: Chunk, paper: Paper | None) -> tuple[_IndexedChu
             published_year = dt.astimezone(UTC).year
     metadata = dict(chunk.chunk_metadata) if isinstance(chunk.chunk_metadata, dict) else {}
 
-    indexed = _IndexedChunk(
+    return _RawChunkRow(
         passage_id=chunk.passage_id,
         paper_id=str(chunk.paper_id),
         arxiv_id=arxiv_id,
@@ -75,29 +88,47 @@ def _build_indexed_chunk(chunk: Chunk, paper: Paper | None) -> tuple[_IndexedChu
         metadata=metadata,
         categories=categories,
         published_year=published_year,
-        token_set=frozenset(combined_tokens),
     )
-    return indexed, combined_tokens
 
 
-def _build_snapshot(
+def _build_snapshot_from_rows(
     corpus_version: int,
-    docs_and_tokens: list[tuple[_IndexedChunk, list[str]]],
+    raw_rows: list[_RawChunkRow],
 ) -> _BM25Snapshot:
-    if not docs_and_tokens:
+    if not raw_rows:
         return _BM25Snapshot(corpus_version=corpus_version, bm25=None, docs=())
-    docs = tuple(item[0] for item in docs_and_tokens)
-    tokenized_corpus = [item[1] for item in docs_and_tokens]
+
+    docs: list[_IndexedChunk] = []
+    tokenized_corpus: list[list[str]] = []
+    for row in raw_rows:
+        combined_tokens = tokenize_text(f"{row.section_title} {row.text}")
+        docs.append(
+            _IndexedChunk(
+                passage_id=row.passage_id,
+                paper_id=row.paper_id,
+                arxiv_id=row.arxiv_id,
+                title=row.title,
+                page_number=row.page_number,
+                section_title=row.section_title,
+                text=row.text,
+                metadata=row.metadata,
+                categories=row.categories,
+                published_year=row.published_year,
+                token_set=frozenset(combined_tokens),
+            )
+        )
+        tokenized_corpus.append(combined_tokens)
+
     total_tokens = sum(len(tokens) for tokens in tokenized_corpus)
     if total_tokens == 0:
-        return _BM25Snapshot(corpus_version=corpus_version, bm25=None, docs=docs)
+        return _BM25Snapshot(corpus_version=corpus_version, bm25=None, docs=tuple(docs))
 
     bm25 = BM25Okapi(tokenized_corpus)
     if bm25.average_idf <= 0:
         for term, idf_val in bm25.idf.items():
             if idf_val <= 0:
                 bm25.idf[term] = 1e-6
-    return _BM25Snapshot(corpus_version=corpus_version, bm25=bm25, docs=docs)
+    return _BM25Snapshot(corpus_version=corpus_version, bm25=bm25, docs=tuple(docs))
 
 
 def _matches_filters(
@@ -124,11 +155,11 @@ class BM25Retriever:
 
     async def ensure_synced(self, session: AsyncSession, corpus_version: int) -> None:
         current = self._snapshot
-        if current is not None and current.corpus_version == corpus_version:
+        if current is not None and current.corpus_version >= corpus_version:
             return
         async with self._sync_lock:
             current = self._snapshot
-            if current is not None and current.corpus_version == corpus_version:
+            if current is not None and current.corpus_version >= corpus_version:
                 return
             rows = (
                 await session.execute(
@@ -137,11 +168,11 @@ class BM25Retriever:
                     .order_by(Chunk.passage_id.asc())
                 )
             ).all()
-            docs_and_tokens = [_build_indexed_chunk(chunk, paper) for chunk, paper in rows]
+            raw_rows = [_extract_raw_row(chunk, paper) for chunk, paper in rows]
             self._snapshot = await asyncio.to_thread(
-                _build_snapshot,
+                _build_snapshot_from_rows,
                 corpus_version,
-                docs_and_tokens,
+                raw_rows,
             )
 
     def search(
