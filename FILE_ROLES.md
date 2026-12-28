@@ -17,8 +17,9 @@ Every tracked file in Solomon and its exact responsibility. Updated alongside ev
 | `backend/alembic/versions/0001_initial_schema.py` | Initial schema migration enabling `pgvector`, creating all 7 tables, HNSW cosine index on `chunks.embedding`, generated `tsvector` column + GIN index on `chunks.tsv`, constraints, and seeding `corpus_version = 0`. |
 | `backend/app/__init__.py` | Package marker for the FastAPI backend application. |
 | `backend/app/api/__init__.py` | Package marker for the HTTP API layer. |
-| `backend/app/api/v1/__init__.py` | Exports versioned v1 FastAPI routers (starting with `papers_router`). |
+| `backend/app/api/v1/__init__.py` | Exports versioned v1 FastAPI routers (`papers_router`, `retrieve_router`). |
 | `backend/app/api/v1/papers.py` | FastAPI `/api/v1/papers` router with paginated listing, paper detail, arXiv batch ingestion, job status, bounded 50 MB PDF upload validation, and overridable DB/pipeline dependencies. |
+| `backend/app/api/v1/retrieve.py` | FastAPI `/api/v1/retrieve` router (`POST /`) exposing all 6 retrieval modes with Pydantic v2 validation and overridable `get_retrieval_orchestrator` dependency. |
 | `backend/app/config.py` | Pydantic v2 `Settings` (case-insensitive `HF_TOKEN`/`hf_token`, validation of chunk overlap and pricing JSON) and cached `get_settings()`. |
 | `backend/app/db/__init__.py` | Package marker for the database layer. |
 | `backend/app/db/models.py` | SQLAlchemy 2 ORM models: `Base`, `SystemState`, `Paper`, `Chunk`, `IngestionJob`, `Experiment`, `ExperimentSample`, `QueryTelemetry`. |
@@ -29,11 +30,23 @@ Every tracked file in Solomon and its exact responsibility. Updated alongside ev
 | `backend/app/ingestion/chunker.py` | `SectionAwareChunker` performing span-based recursive sentence chunking within page/section boundaries with configurable size/overlap and deterministic `passage_id`s. |
 | `backend/app/ingestion/pdf_parser.py` | PyMuPDF (`pymupdf`) page/section-aware PDF parser enforcing `%PDF-` magic header validation, font/regex heading heuristics, and page-relative character offsets. |
 | `backend/app/ingestion/pipeline.py` | `EmbedderProtocol` and idempotent async `IngestionPipeline` with SHA-256 deduplication, single-transaction-per-paper rollback, `retry_count` failure recovery, batch `IngestionJob` tracking, and `corpus_version` bumping. |
+| `backend/app/retrieval/__init__.py` | Re-exports public retrieval interfaces (`RetrievalMode`, `RetrievalConfig`, `RetrievedChunk`, `RetrievalResult`, retrievers, embedder, reranker, fusion, cache, query optimizer, and orchestrator). |
+| `backend/app/retrieval/bm25.py` | `BM25Retriever` maintaining a `corpus_version`-synced immutable `rank-bm25` snapshot with single-pass tokenization, tiny-corpus IDF floor clamping, and metadata filtering aligned with dense search. |
+| `backend/app/retrieval/cache.py` | Thread-safe bounded `TTLLRUCache` with injectable clock, LRU eviction, TTL expiration, stats tracking, and canonical query/corpus-version cache-key builders. |
+| `backend/app/retrieval/config.py` | Retrieval dataclasses and enums (`RetrievalMode`, `RetrievalConfig`, `RetrievedChunk`, `RetrievalResult`), canonical config keys, filter normalization helpers, and mutation-safe cloning utilities. |
+| `backend/app/retrieval/dense.py` | `DenseRetriever` executing parameterized PostgreSQL `pgvector` cosine-distance search (`1.0 - distance`) with consistent metadata filtering and safe metadata degradation. |
+| `backend/app/retrieval/embedder.py` | `QueryEmbedderProtocol` and lazy thread-safe singleton `SentenceTransformerEmbedder` (`BAAI/bge-small-en-v1.5`, normalized 384-dim vectors, BGE query instruction) satisfying `EmbedderProtocol`. |
+| `backend/app/retrieval/fusion.py` | Deterministic `min_max_normalize`, `linear_fusion`, and `rrf_fusion` with duplicate `passage_id` merging and deterministic tie-breaking. |
+| `backend/app/retrieval/orchestrator.py` | `RetrievalOrchestrator` executing all 6 retrieval modes with `asyncio.to_thread` CPU offloading, exact `stage_latencies_ms`, bounded embedding/retrieval caches invalidated by `corpus_version`, and optional LLM rewrite hook. |
+| `backend/app/retrieval/query_optimizer.py` | Deterministic `QueryOptimizer` extracting arXiv ID, `year_from`, and category filters while expanding 12 domain acronyms (`RAG`, `LoRA`, `RRF`, `LLM`, `NLP`, `RLHF`, `DPO`, `MoE`, `ViT`, `PEFT`, `KV`, `CoT`) without duplication. |
+| `backend/app/retrieval/reranker.py` | `RerankerProtocol`, `apply_rerank_scores`, and lazy thread-safe singleton `CrossEncoderReranker` (`cross-encoder/ms-marco-MiniLM-L-6-v2`) reusable by retrieval and claim verification. |
 | `backend/app/schemas/__init__.py` | Re-exports Pydantic v2 API request/response schemas. |
 | `backend/app/schemas/papers.py` | Pydantic v2 schemas for papers, chunks, pagination, arXiv ingestion requests, and ingestion job status responses. |
+| `backend/app/schemas/retrieval.py` | Pydantic v2 schemas for `/api/v1/retrieve` requests, retrieved chunks, and retrieval responses with non-blank query and parameter validation. |
 | `backend/tests/conftest.py` | Shared pytest fixtures providing transaction-isolated async PostgreSQL sessions against Docker port `5434`. |
 | `backend/tests/test_config_and_db.py` | Automated tests for case-insensitive settings loading, validation, Alembic schema/indexes, cascades, constraints, nullable metrics, corpus version bumping, and DB health check. |
 | `backend/tests/test_ingestion.py` | Automated TDD tests for PyMuPDF parsing, section chunking, arXiv ID validation/retries, idempotent/atomic ingestion, retry recovery, and `/api/v1/papers` API endpoints. |
+| `backend/tests/test_retrieval.py` | Automated TDD tests for all 6 retrieval modes against PostgreSQL/`pgvector`, exact RRF/linear fusion math, TTL/LRU cache eviction & `corpus_version` invalidation, metadata filter consistency, lazy embedder/reranker singletons, query optimizer, and `/api/v1/retrieve` API validation. |
 | `docs/CHANGE_MEMORY.md` | Git-backed chronological log recording what changed, why, and key verification outcomes per stage/commit. |
 | `docs/PROJECT_DEEP_DIVE.md` | In-depth conceptual and architectural guide covering design choices, data model, indexing strategy, trade-offs, and failure modes. |
 | `docs/ROADMAP.md` | Unified feature roadmap consolidating every requirement from `README.md` into tracked milestones with checkboxes. |

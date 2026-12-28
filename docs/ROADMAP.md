@@ -25,15 +25,15 @@ Consolidated from [README.md](file:///home/casp1an/Code/Solomon/README.md) and t
 - [x] `/api/v1/papers` endpoints with pagination and validated PDF upload (50 MB cap)
 
 ## M3 — Hybrid Retrieval Engine (Task 3)
-- [ ] In-process CPU `BAAI/bge-small-en-v1.5` (384-dim) embedder and `cross-encoder/ms-marco-MiniLM-L-6-v2` reranker
-- [ ] `bm25` (Okapi BM25 via `rank-bm25` + `tsvector` support)
-- [ ] `dense` (`pgvector` HNSW cosine search)
-- [ ] `hybrid` (min-max normalized linear combination)
-- [ ] `hybrid_rrf` (Reciprocal Rank Fusion, `k=60`)
-- [ ] `hybrid_rerank` (`hybrid_rrf` + cross-encoder rescoring)
-- [ ] `optimized` (deterministic metadata filtering + academic acronym expansion + RRF + rerank; optional LLM rewrite flag)
-- [ ] Bounded TTL/LRU caches invalidated automatically on `corpus_version` bump
-- [ ] `/api/v1/retrieve` endpoint
+- [x] In-process CPU `BAAI/bge-small-en-v1.5` (384-dim) embedder and `cross-encoder/ms-marco-MiniLM-L-6-v2` reranker
+- [x] `bm25` (Okapi BM25 via `rank-bm25` + `tsvector` support)
+- [x] `dense` (`pgvector` HNSW cosine search)
+- [x] `hybrid` (min-max normalized linear combination)
+- [x] `hybrid_rrf` (Reciprocal Rank Fusion, `k=60`)
+- [x] `hybrid_rerank` (`hybrid_rrf` + cross-encoder rescoring)
+- [x] `optimized` (deterministic metadata filtering + academic acronym expansion + RRF + rerank; optional LLM rewrite flag)
+- [x] Bounded TTL/LRU caches invalidated automatically on `corpus_version` bump
+- [x] `/api/v1/retrieve` endpoint
 
 ## M4 — Grounded Generation & Resilience (Task 4)
 - [ ] Async OpenAI-compatible LLM client (Hugging Face Router primary + local Ollama optional fallback)

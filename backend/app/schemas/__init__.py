@@ -6,6 +6,11 @@ from app.schemas.papers import (
     PaperListResponse,
     PaperSummary,
 )
+from app.schemas.retrieval import (
+    RetrievedChunkResponse,
+    RetrieveRequest,
+    RetrieveResponse,
+)
 
 __all__ = [
     "ArxivIngestRequest",
@@ -14,4 +19,7 @@ __all__ = [
     "PaperDetail",
     "PaperListResponse",
     "PaperSummary",
+    "RetrieveRequest",
+    "RetrieveResponse",
+    "RetrievedChunkResponse",
 ]
