@@ -237,8 +237,10 @@ class RetrievalOrchestrator:
             latencies["fusion"] = _elapsed_ms(fusion_start)
             return fused
 
-        rerank_enabled = config.use_reranker and self._reranker is not None
-        fusion_limit = max(config.candidate_k, config.top_k) if rerank_enabled else config.top_k
+        reranker = self._reranker if config.use_reranker else None
+        fusion_limit = (
+            max(config.candidate_k, config.top_k) if reranker is not None else config.top_k
+        )
         fusion_start = time.perf_counter()
         candidates = rrf_fusion(
             [dense_chunks, bm25_chunks],
@@ -247,12 +249,12 @@ class RetrievalOrchestrator:
         )
         latencies["fusion"] = _elapsed_ms(fusion_start)
 
-        if not rerank_enabled or not candidates or self._reranker is None:
+        if reranker is None or not candidates:
             return candidates[: config.top_k]
 
         rerank_start = time.perf_counter()
         passages = [chunk.text for chunk in candidates]
-        scores = await asyncio.to_thread(self._reranker.score_pairs, effective_query, passages)
+        scores = await asyncio.to_thread(reranker.score_pairs, effective_query, passages)
         reranked = apply_rerank_scores(candidates, scores, config.top_k)
         latencies["rerank"] = _elapsed_ms(rerank_start)
         return reranked

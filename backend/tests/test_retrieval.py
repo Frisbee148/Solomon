@@ -11,7 +11,6 @@ from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.v1.papers import get_db_session
 from app.api.v1.retrieve import get_retrieval_orchestrator
 from app.api.v1.retrieve import router as retrieve_router
 from app.db.models import Chunk, Paper
@@ -825,9 +824,6 @@ async def test_retrieve_api_endpoint_and_validation(db_session: AsyncSession) ->
     app = FastAPI()
     app.include_router(retrieve_router)
 
-    async def override_db():
-        yield db_session
-
     def override_orchestrator() -> RetrievalOrchestrator:
         return RetrievalOrchestrator(
             session=db_session,
@@ -838,7 +834,6 @@ async def test_retrieve_api_endpoint_and_validation(db_session: AsyncSession) ->
             retrieval_cache=retrieval_cache,
         )
 
-    app.dependency_overrides[get_db_session] = override_db
     app.dependency_overrides[get_retrieval_orchestrator] = override_orchestrator
 
     transport = ASGITransport(app=app)

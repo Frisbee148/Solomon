@@ -85,8 +85,7 @@ class QueryOptimizer:
             *NEW_ARXIV_ID_PATTERN.findall(text),
             *OLD_ARXIV_ID_PATTERN.findall(text),
         ]
-        normalized = sorted({normalize_arxiv_filter_item(item) for item in matches})
-        return normalized
+        return sorted({normalize_arxiv_filter_item(item) for item in matches})
 
     def _extract_categories(self, text: str) -> list[str]:
         matches = CATEGORY_PATTERN.findall(text)

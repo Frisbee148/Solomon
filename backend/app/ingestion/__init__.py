@@ -17,17 +17,17 @@ from app.ingestion.pdf_parser import (
 from app.ingestion.pipeline import EmbedderProtocol, IngestionPipeline
 
 __all__ = [
+    "MAX_PDF_BYTES",
+    "PDF_MAGIC_BYTES",
     "ArxivClient",
     "ArxivClientError",
     "ArxivPaperMeta",
     "ChunkDraft",
     "EmbedderProtocol",
-    "InvalidPDFError",
     "IngestionPipeline",
-    "MAX_PDF_BYTES",
+    "InvalidPDFError",
     "PDFParser",
     "PDFTooLargeError",
-    "PDF_MAGIC_BYTES",
     "ParsedPage",
     "ParsedSection",
     "SectionAwareChunker",

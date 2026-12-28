@@ -60,7 +60,7 @@ Git-backed chronological record of architectural milestones, changes, rationale,
 - **Why:** Provide a local, zero-cost, configurable 6-mode retrieval backbone decoupled from external LLM availability, with consistent metadata filtering across BM25 and dense search, instant corpus-version cache invalidation, and reusable cross-encoder pair scoring for Task 5 claim verification.
 - **Verification:** TDD RED (`ModuleNotFoundError: No module named 'app.api.v1.retrieve'`) -> GREEN (`uv run pytest backend/tests -v`: 34 passed in 3.15s, 0 warnings), `uv run ruff check backend/` (`All checks passed!`), and AST/tokenize zero-comment scan (`ZERO_COMMENT_SCAN_OK (34 files)`).
 
-## Task 3 Fix Round 1 — BM25 Offload & Monotonic Version Guard, Dense NaN Guard & Roadmap Accuracy
+## `defbed6` — Task 3 Fix Round 1 — BM25 Offload & Monotonic Version Guard, Dense NaN Guard & Roadmap Accuracy
 - **What:**
   - `backend/app/retrieval/bm25.py`: extracted plain immutable `_RawChunkRow` records from ORM rows on the event loop and moved both `tokenize_text` and `BM25Okapi` construction inside `asyncio.to_thread(_build_snapshot_from_rows, ...)`; changed `ensure_synced` version checks (outside and inside `_sync_lock`) from `==` to `>=` so stale version requests never downgrade an already-synced snapshot or re-query PostgreSQL.
   - `backend/app/retrieval/dense.py`: added `math.isfinite(distance_val)` guard so zero-magnitude embeddings returning `NaN`/`Inf` cosine distances are skipped rather than emitting JSON-breaking scores.
