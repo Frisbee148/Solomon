@@ -245,7 +245,10 @@ def test_sentence_splitting_preserves_abbreviations_decimals_and_skips_headers()
         "Summary:\n"
         "1. Vaswani et al. achieved a BLEU gain of 0.95 (e.g., on WMT14) [C1].\n"
         "- RAG, i.e. retrieval-augmented generation, adds memory. [C2]\n"
-        "See Fig. 2 and Sec. 3.2 for plots [C1]; ablation uses 4.5 layers [C2]."
+        "See Fig. 2 and Sec. 3.2 for plots [C1]; ablation uses 4.5 layers [C2].\n"
+        "A. Vaswani introduced Transformers [C1].\n"
+        "Ashish A. Vaswani proposed Transformers [C1].\n"
+        "BERT OUTPERFORMS RNN [C1]."
     )
     claims = split_into_claims(text)
     assert claims == [
@@ -253,6 +256,9 @@ def test_sentence_splitting_preserves_abbreviations_decimals_and_skips_headers()
         "RAG, i.e. retrieval-augmented generation, adds memory. [C2]",
         "See Fig. 2 and Sec. 3.2 for plots [C1]",
         "ablation uses 4.5 layers [C2].",
+        "A. Vaswani introduced Transformers [C1].",
+        "Ashish A. Vaswani proposed Transformers [C1].",
+        "BERT OUTPERFORMS RNN [C1].",
     ]
 
     empty_report = ClaimVerifier().verify("## Heading\n---\n\n", [])
@@ -369,6 +375,26 @@ def test_citation_recall_and_multi_hop_accuracy() -> None:
     assert partial_entailment.citation_precision == pytest.approx(0.5)
     assert partial_entailment.citation_recall == pytest.approx(0.5)
     assert score_multi_hop_accuracy(partial_entailment, ["1706.03762", "2005.11401"]) == 0.0
+
+    unevaluated_partial_entailment = ClaimVerifier(reranker=partial_reranker).verify(
+        "Attention divides queries and RAG uses memory [C1][C2].",
+        [chunk_a, chunk_b],
+        expected_paper_ids=None,
+    )
+    assert unevaluated_partial_entailment.citation_recall is None
+    assert (
+        score_multi_hop_accuracy(unevaluated_partial_entailment, ["1706.03762", "2005.11401"])
+        is None
+    )
+
+    unevaluated_single_claims = verifier.verify(
+        "Scaled dot-product attention divides queries and keys [C1]. "
+        "RAG combines parametric and non-parametric memory [C2].",
+        [chunk_a, chunk_b],
+        expected_paper_ids=None,
+    )
+    assert unevaluated_single_claims.citation_recall is None
+    assert score_multi_hop_accuracy(unevaluated_single_claims, ["1706.03762", "2005.11401"]) == 1.0
 
     abstained = CitationVerificationReport(
         claims=[],

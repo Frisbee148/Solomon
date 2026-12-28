@@ -98,7 +98,7 @@ Git-backed chronological record of architectural milestones, changes, rationale,
 - **Why:** Eliminate permanent `HALF_OPEN` breaker deadlock on 4xx probes, prevent leaked async LLM streams on disconnect or pre-stream exceptions, and prevent bearer-token leakage in upstream HTTP/SSE error messages.
 - **Verification:** TDD RED (3 new tests failed: `CircuitBreakerOpenError`, `closed` remained `False`, raw token leaked) -> GREEN (`uv run pytest backend/tests -v`: 48 passed in 3.67s, 0 warnings), `uv run ruff check backend/` (`All checks passed!`), and zero-comment scan (`ZERO_COMMENT_SCAN_OK (42 files)`).
 
-## Task 5 — Claim-Level Citation Verifier & Research-Specific Generation Metrics
+## `7ded488` — Task 5 — Claim-Level Citation Verifier & Research-Specific Generation Metrics
 - **What:**
   - Added comment-free `backend/app/generation/citation_verifier.py` reusing `CitationRecord`, `build_citations_from_answer`, `extract_cited_markers`, and `is_abstention_text` from `app.generation.prompts` (plus new shared `strip_citation_markers` helper in `prompts.py` to avoid duplicating marker regexes).
   - Implemented `split_into_claims` (preserving `et al.`, `e.g.`, `i.e.`, `Fig.`, `Sec.`, decimals, trailing markers after punctuation, and stripping markdown headers/horizontal rules/list prefixes), `ClaimVerification`, `CitationVerificationReport`, `ClaimVerifier` (`verify` + event-loop-safe `verify_async` via `asyncio.to_thread` when a `RerankerProtocol` is provided), `score_abstention_accuracy`, and `score_multi_hop_accuracy`.
@@ -108,3 +108,11 @@ Git-backed chronological record of architectural milestones, changes, rationale,
   - Stamped `d7f471c` on Task 4 Fix Round 1 above and updated `FILE_ROLES.md` and `docs/ROADMAP.md` (M5 checked off).
 - **Why:** Provide deterministic, event-loop-safe, zero-fabricated-metric claim-level citation verification for both live `/api/v1/query` responses (JSON and SSE) and Task 8 experiment evaluation aggregation.
 - **Verification:** TDD RED (`ModuleNotFoundError: No module named 'app.generation.citation_verifier'`) -> GREEN (`uv run pytest backend/tests -v`: 56 passed in 3.89s, 0 warnings), `uv run ruff check backend/` (`All checks passed!`), and zero-comment/docstring scan (`ZERO_COMMENT_SCAN_OK (44 files)`).
+
+## Task 5 Fix Round 1 — All-Caps Claims, Author Initials & Indeterminate Multi-Hop Guard
+- **What:**
+  - `backend/app/generation/citation_verifier.py`: lowercased cleaned claim text before `_CONTENT_TOKEN_PATTERN.search(...)` in `split_into_claims` so all-caps claims (e.g. `"BERT OUTPERFORMS RNN [C1]."`) are preserved; tightened `_is_sentence_boundary` so single-letter capitalized author initials (`"A. Vaswani..."`, `"Ashish A. Vaswani..."`) are not treated as sentence breaks; updated `score_multi_hop_accuracy` to return `None` when `report.citation_recall is None` and any expected paper is only covered via a multi-marker supported claim (`len(claim.cited_markers) > 1`), while still returning `1.0` for single-marker supported claims or evaluated `citation_recall == 1.0`.
+  - `backend/tests/test_citations.py`: added assertions covering all-caps claims, author initials (`"A. Vaswani..."`, `"Ashish A. Vaswani..."`), unevaluated multi-marker partial entailment returning `None`, and unevaluated single-marker claims returning `1.0`.
+  - Stamped `7ded488` on the Task 5 entry above.
+- **Why:** Fix dropped uppercase-only claims, avoid splitting author names on single-letter initials, and prevent fabricating `1.0` multi-hop accuracy when pair-level support cannot be confirmed without `citation_recall`.
+- **Verification:** TDD RED (2 test failures: split/dropped `"A."`, returned `1.0` instead of `None`) -> GREEN (`uv run pytest backend/tests -v`: 56 passed in 3.65s, 0 warnings), `uv run ruff check backend/` (`All checks passed!`), and zero-comment/docstring scan (`ZERO_COMMENT_SCAN_OK (44 files)`).

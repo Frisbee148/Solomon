@@ -196,12 +196,13 @@ def _is_sentence_boundary(line: str, idx: int) -> bool:
             return False
         word_match = _WORD_BEFORE_DOT_PATTERN.search(line[:idx])
         if word_match is not None:
-            word = word_match.group(1).lower()
+            raw_word = word_match.group(1)
+            word = raw_word.lower()
             if word in _ABBREVIATIONS or word.split(".")[-1] in _ABBREVIATIONS:
                 return False
             if len(word) == 1 and word.isalpha() and next_char == " ":
                 rest = line[idx + 1 :].lstrip()
-                if rest and rest[0].islower():
+                if rest and (rest[0].islower() or raw_word.isupper()):
                     return False
     if idx + 1 == len(line) or next_char.isspace():
         return True
@@ -255,7 +256,7 @@ def split_into_claims(answer_text: str) -> list[str]:
                 cleaned = clause.strip()
                 if not cleaned:
                     continue
-                if _CONTENT_TOKEN_PATTERN.search(strip_citation_markers(cleaned)):
+                if _CONTENT_TOKEN_PATTERN.search(strip_citation_markers(cleaned).lower()):
                     claims.append(cleaned)
     return claims
 
@@ -472,14 +473,24 @@ def score_multi_hop_accuracy(
         return 0.0
     if report.citation_recall is not None and report.citation_recall < 1.0:
         return 0.0
-    supported_markers = {
-        marker for claim in report.claims if claim.supported for marker in claim.cited_markers
+    citation_keys_by_marker: dict[str, set[str]] = {
+        citation.marker: {citation.paper_id, citation.arxiv_id} for citation in report.citations
     }
-    supported_keys: set[str] = set()
-    for citation in report.citations:
-        if citation.marker in supported_markers:
-            supported_keys.add(citation.paper_id)
-            supported_keys.add(citation.arxiv_id)
-    if all(exp_id in supported_keys for exp_id in expected_ids):
+    single_marker_keys: set[str] = set()
+    any_supported_keys: set[str] = set()
+    for claim in report.claims:
+        if not claim.supported:
+            continue
+        is_single = len(claim.cited_markers) == 1
+        for marker in claim.cited_markers:
+            keys = citation_keys_by_marker.get(marker, set())
+            any_supported_keys.update(keys)
+            if is_single:
+                single_marker_keys.update(keys)
+    if not all(exp_id in any_supported_keys for exp_id in expected_ids):
+        return 0.0
+    if report.citation_recall is not None:
         return 1.0
-    return 0.0
+    if all(exp_id in single_marker_keys for exp_id in expected_ids):
+        return 1.0
+    return None
