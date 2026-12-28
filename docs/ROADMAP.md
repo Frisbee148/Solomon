@@ -18,11 +18,11 @@ Consolidated from [README.md](file:///home/casp1an/Code/Solomon/README.md) and t
 - [x] Governance docs (`FILE_ROLES.md`, `docs/ROADMAP.md`, `docs/CHANGE_MEMORY.md`, initial `docs/PROJECT_DEEP_DIVE.md`)
 
 ## M2 — Ingestion & Page/Section-Aware PDF Parsing (Task 2)
-- [ ] PyMuPDF block extraction preserving `page_number`, detected `section_title`, and character offsets
-- [ ] Configurable section-aware recursive chunker producing deterministic `passage_id`s
-- [ ] Official `export.arxiv.org/api/query` client with courtesy rate limiting, backoff retries, and `%PDF-` magic-byte checks
-- [ ] Idempotent async ingestion pipeline with SHA-256 deduplication, retry recovery, and corpus version bump
-- [ ] `/api/v1/papers` endpoints with pagination and validated PDF upload (50 MB cap)
+- [x] PyMuPDF block extraction preserving `page_number`, detected `section_title`, and character offsets
+- [x] Configurable section-aware recursive chunker producing deterministic `passage_id`s
+- [x] Official `export.arxiv.org/api/query` client with courtesy rate limiting, backoff retries, and `%PDF-` magic-byte checks
+- [x] Idempotent async ingestion pipeline with SHA-256 deduplication, retry recovery, and corpus version bump
+- [x] `/api/v1/papers` endpoints with pagination and validated PDF upload (50 MB cap)
 
 ## M3 — Hybrid Retrieval Engine (Task 3)
 - [ ] In-process CPU `BAAI/bge-small-en-v1.5` (384-dim) embedder and `cross-encoder/ms-marco-MiniLM-L-6-v2` reranker

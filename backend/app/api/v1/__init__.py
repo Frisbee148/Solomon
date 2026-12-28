@@ -1,0 +1,3 @@
+from app.api.v1.papers import router as papers_router
+
+__all__ = ["papers_router"]

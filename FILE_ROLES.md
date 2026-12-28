@@ -16,13 +16,24 @@ Every tracked file in Solomon and its exact responsibility. Updated alongside ev
 | `backend/alembic/env.py` | Async Alembic migration runner binding `Base.metadata` and resolving `database_url` from `Settings`. |
 | `backend/alembic/versions/0001_initial_schema.py` | Initial schema migration enabling `pgvector`, creating all 7 tables, HNSW cosine index on `chunks.embedding`, generated `tsvector` column + GIN index on `chunks.tsv`, constraints, and seeding `corpus_version = 0`. |
 | `backend/app/__init__.py` | Package marker for the FastAPI backend application. |
+| `backend/app/api/__init__.py` | Package marker for the HTTP API layer. |
+| `backend/app/api/v1/__init__.py` | Exports versioned v1 FastAPI routers (starting with `papers_router`). |
+| `backend/app/api/v1/papers.py` | FastAPI `/api/v1/papers` router with paginated listing, paper detail, arXiv batch ingestion, job status, bounded 50 MB PDF upload validation, and overridable DB/pipeline dependencies. |
 | `backend/app/config.py` | Pydantic v2 `Settings` (case-insensitive `HF_TOKEN`/`hf_token`, validation of chunk overlap and pricing JSON) and cached `get_settings()`. |
 | `backend/app/db/__init__.py` | Package marker for the database layer. |
 | `backend/app/db/models.py` | SQLAlchemy 2 ORM models: `Base`, `SystemState`, `Paper`, `Chunk`, `IngestionJob`, `Experiment`, `ExperimentSample`, `QueryTelemetry`. |
 | `backend/app/db/repositories.py` | Data-access helpers including atomic PostgreSQL `CorpusStateRepository` (`get_corpus_version`, `bump_corpus_version`). |
 | `backend/app/db/session.py` | `DatabaseManager` encapsulating async SQLAlchemy engine pooling, rollback-safe async sessions, readiness connectivity checks, and graceful disposal. |
+| `backend/app/ingestion/__init__.py` | Re-exports public ingestion interfaces (`PDFParser`, `SectionAwareChunker`, `ArxivClient`, `IngestionPipeline`, `EmbedderProtocol`, dataclasses, and errors). |
+| `backend/app/ingestion/arxiv_client.py` | Async `httpx` client for `export.arxiv.org/api/query` and `arxiv.org/pdf/{arxiv_id}.pdf` with arXiv ID normalization/validation, courtesy delay, exponential backoff retries, Atom XML parsing, and PDF header/size checks. |
+| `backend/app/ingestion/chunker.py` | `SectionAwareChunker` performing span-based recursive sentence chunking within page/section boundaries with configurable size/overlap and deterministic `passage_id`s. |
+| `backend/app/ingestion/pdf_parser.py` | PyMuPDF (`pymupdf`) page/section-aware PDF parser enforcing `%PDF-` magic header validation, font/regex heading heuristics, and page-relative character offsets. |
+| `backend/app/ingestion/pipeline.py` | `EmbedderProtocol` and idempotent async `IngestionPipeline` with SHA-256 deduplication, single-transaction-per-paper rollback, `retry_count` failure recovery, batch `IngestionJob` tracking, and `corpus_version` bumping. |
+| `backend/app/schemas/__init__.py` | Re-exports Pydantic v2 API request/response schemas. |
+| `backend/app/schemas/papers.py` | Pydantic v2 schemas for papers, chunks, pagination, arXiv ingestion requests, and ingestion job status responses. |
 | `backend/tests/conftest.py` | Shared pytest fixtures providing transaction-isolated async PostgreSQL sessions against Docker port `5434`. |
 | `backend/tests/test_config_and_db.py` | Automated tests for case-insensitive settings loading, validation, Alembic schema/indexes, cascades, constraints, nullable metrics, corpus version bumping, and DB health check. |
+| `backend/tests/test_ingestion.py` | Automated TDD tests for PyMuPDF parsing, section chunking, arXiv ID validation/retries, idempotent/atomic ingestion, retry recovery, and `/api/v1/papers` API endpoints. |
 | `docs/CHANGE_MEMORY.md` | Git-backed chronological log recording what changed, why, and key verification outcomes per stage/commit. |
 | `docs/PROJECT_DEEP_DIVE.md` | In-depth conceptual and architectural guide covering design choices, data model, indexing strategy, trade-offs, and failure modes. |
 | `docs/ROADMAP.md` | Unified feature roadmap consolidating every requirement from `README.md` into tracked milestones with checkboxes. |
