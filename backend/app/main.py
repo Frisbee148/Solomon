@@ -405,7 +405,13 @@ def create_app(
     def _generation_dep(orchestrator: OrchestratorDep) -> RAGGenerationService:
         return build_generation_service(orchestrator)
 
-    fastapi_app.dependency_overrides[get_database_manager] = lambda: fastapi_app.state.db_manager
+    def _db_manager_dep() -> DatabaseManager:
+        manager = fastapi_app.state.db_manager
+        if manager is None:
+            raise RuntimeError("Database manager is not configured")
+        return manager
+
+    fastapi_app.dependency_overrides[get_database_manager] = _db_manager_dep
     fastapi_app.dependency_overrides[get_db_session] = _session_dep
     fastapi_app.dependency_overrides[get_ingestion_pipeline] = _pipeline_dep
     fastapi_app.dependency_overrides[get_retrieval_orchestrator] = _orchestrator_dep

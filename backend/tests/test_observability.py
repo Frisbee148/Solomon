@@ -21,12 +21,12 @@ from app.api.v1.query import get_rag_generation_service
 from app.api.v1.retrieve import get_retrieval_orchestrator
 from app.config import Settings
 from app.db.models import QueryTelemetry
-from app.generation.llm_client import LLMResponse, StreamEvent
+from app.generation.llm_client import LLMProviderError, LLMResponse, LLMTimeoutError, StreamEvent
 from app.generation.service import RAGGenerationService
 from app.observability.cost import CostCalculator, load_pricing_table
 from app.observability.logging import configure_json_logging, set_request_id
-from app.observability.metrics import ALLOWED_LABEL_KEYS, MetricsRegistry
-from app.observability.telemetry import TelemetryRecorder
+from app.observability.metrics import ALLOWED_LABEL_KEYS, ColdStartTracker, MetricsRegistry
+from app.observability.telemetry import TelemetryRecorder, filter_executed_stage_latencies
 from app.retrieval.config import RetrievalResult, RetrievedChunk
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -601,16 +601,168 @@ async def test_app_wiring_persistence_otel_spans_and_json_logging(db_session) ->
             assert secret_query not in str(attr_val)
 
     stream = io.StringIO()
-    logger = configure_json_logging(level="INFO", stream=stream)
-    set_request_id("req-log-test")
-    logger.info("test_event", extra={"endpoint": "/api/v1/retrieve", "status_code": 200})
-    parsed = json.loads(stream.getvalue().strip().splitlines()[-1])
-    assert parsed["level"] == "INFO"
-    assert parsed["message"] == "test_event"
-    assert parsed["request_id"] == "req-log-test"
-    assert parsed["endpoint"] == "/api/v1/retrieve"
-    assert parsed["status_code"] == 200
-    assert logger.level == logging.INFO
+    solomon_logger = logging.getLogger("solomon")
+    previous_handlers = list(solomon_logger.handlers)
+    previous_level = solomon_logger.level
+    try:
+        logger = configure_json_logging(level="INFO", stream=stream)
+        set_request_id("req-log-test")
+        logger.info("test_event", extra={"endpoint": "/api/v1/retrieve", "status_code": 200})
+        parsed = json.loads(stream.getvalue().strip().splitlines()[-1])
+        assert parsed["level"] == "INFO"
+        assert parsed["message"] == "test_event"
+        assert parsed["request_id"] == "req-log-test"
+        assert parsed["endpoint"] == "/api/v1/retrieve"
+        assert parsed["status_code"] == 200
+        assert logger.level == logging.INFO
+    finally:
+        for handler in list(solomon_logger.handlers):
+            solomon_logger.removeHandler(handler)
+        for handler in previous_handlers:
+            solomon_logger.addHandler(handler)
+        solomon_logger.setLevel(previous_level)
+        set_request_id(None)
+
+
+async def test_failed_and_incomplete_llm_persist_null_tokens_cost_and_preserve_cold_start(
+    db_session,
+) -> None:
+    from app.main import create_app
+
+    class _FailingLLMClient:
+        async def complete(
+            self,
+            messages: Any,
+            max_tokens: int = 1024,
+            temperature: float = 0.0,
+            timeout_s: float | None = None,
+        ) -> LLMResponse:
+            _ = (messages, max_tokens, temperature, timeout_s)
+            raise LLMProviderError("upstream error", status_code=502, provider="huggingface")
+
+        async def stream(
+            self,
+            messages: Any,
+            max_tokens: int = 1024,
+            temperature: float = 0.0,
+            timeout_s: float | None = None,
+        ) -> Any:
+            _ = (messages, max_tokens, temperature, timeout_s)
+            yield StreamEvent(event_type="token", delta="partial")
+            raise LLMTimeoutError("stream timed out")
+
+    app = create_app(
+        Settings(_env_file=None),
+        db_manager=_FakeDatabaseManager(healthy=True),
+    )
+
+    @asynccontextmanager
+    async def _test_session_ctx():
+        yield db_session
+
+    app.state.telemetry_context.session_factory = _test_session_ctx
+    app.dependency_overrides[get_db_session] = lambda: db_session
+    retriever = _FakeRetriever([_sample_chunk()])
+    app.dependency_overrides[get_retrieval_orchestrator] = lambda: retriever
+    app.state.reranker = _FakeReranker()
+    app.state.llm_client = _FailingLLMClient()
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        r_fail = await client.post(
+            "/api/v1/query/",
+            json={"query": "failing query", "mode": "hybrid_rerank", "top_k": 5},
+        )
+        assert r_fail.status_code == 502
+
+        r_stream_fail = await client.post(
+            "/api/v1/query/stream",
+            json={"query": "streaming timeout", "mode": "hybrid_rerank", "top_k": 5},
+        )
+        assert r_stream_fail.status_code == 200
+        assert "event: error" in r_stream_fail.text
+
+        app.state.llm_client = _FakeLLMClient()
+        r_first_ok = await client.post(
+            "/api/v1/query/",
+            json={"query": "first success", "mode": "hybrid_rerank", "top_k": 5},
+        )
+        assert r_first_ok.status_code == 200
+
+        r_second_ok = await client.post(
+            "/api/v1/query/",
+            json={"query": "second success", "mode": "hybrid_rerank", "top_k": 5},
+        )
+        assert r_second_ok.status_code == 200
+
+        r_summary = await client.get("/api/v1/telemetry/summary?window_hours=24")
+        assert r_summary.status_code == 200
+        summary = r_summary.json()
+
+    rows = (
+        await db_session.execute(select(QueryTelemetry).order_by(QueryTelemetry.created_at.asc()))
+    ).scalars().all()
+    assert len(rows) == 4
+    for failed_row in rows[:2]:
+        assert failed_row.input_tokens is None
+        assert failed_row.output_tokens is None
+        assert failed_row.estimated_cost_usd is None
+        assert failed_row.cold_start is True
+
+    assert rows[2].cold_start is True
+    assert rows[2].input_tokens == 120
+    assert rows[2].output_tokens == 30
+    assert rows[2].estimated_cost_usd == 0.0
+    assert rows[3].cold_start is False
+    assert summary["cost"]["priced_request_count"] == 2
+    assert summary["cost"]["unpriced_request_count"] == 2
+
+    unknown_tokens = CostCalculator(
+        {"paid-llm": {"input_per_1m": 2.0, "output_per_1m": 6.0}}
+    ).estimate(model="paid-llm", input_tokens=None, output_tokens=None)
+    assert unknown_tokens.pricing_configured is False
+    assert unknown_tokens.total_cost_usd is None
+
+
+async def test_retrieval_cache_hit_with_first_llm_call_records_cold_start() -> None:
+    tracker = ColdStartTracker()
+    assert tracker.claim("hybrid_rerank", includes_llm=False, cache_hit=False, succeeded=True)
+    assert not tracker.claim("hybrid_rerank", includes_llm=False, cache_hit=True, succeeded=True)
+    assert tracker.claim("hybrid_rerank", includes_llm=True, cache_hit=True, succeeded=False)
+    assert tracker.claim("hybrid_rerank", includes_llm=True, cache_hit=True, succeeded=True)
+    assert not tracker.claim("hybrid_rerank", includes_llm=True, cache_hit=True, succeeded=True)
+
+
+def test_filter_executed_stage_latencies_omits_zero_stages_on_miss() -> None:
+    filtered = filter_executed_stage_latencies(
+        "hybrid_rerank",
+        {
+            "query_embedding": 5.0,
+            "bm25": 4.0,
+            "vector": 6.0,
+            "fusion": 1.0,
+            "rerank": 0.0,
+            "context_construction": 0.0,
+            "llm_generation": 0.0,
+            "llm_ttft": None,
+        },
+        cache_hit=False,
+    )
+    assert filtered == {
+        "query_embedding": 5.0,
+        "bm25": 4.0,
+        "vector": 6.0,
+        "fusion": 1.0,
+    }
+
+
+async def test_uninitialized_db_manager_raises_runtime_error() -> None:
+    from app.main import create_app
+
+    app = create_app(Settings(_env_file=None))
+    with pytest.raises(RuntimeError, match="Database manager is not configured"):
+        app.dependency_overrides[get_database_manager]()
 
 
 def test_infra_provisioning_files_match_metrics_registry() -> None:

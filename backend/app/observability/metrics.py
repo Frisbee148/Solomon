@@ -202,15 +202,19 @@ class ColdStartTracker:
         *,
         includes_llm: bool = False,
         cache_hit: bool = False,
+        succeeded: bool = True,
     ) -> bool:
-        if cache_hit:
-            return False
-        components = required_components_for_mode(retrieval_mode, includes_llm=includes_llm)
+        components: list[str] = []
+        if not cache_hit:
+            components.extend(required_components_for_mode(retrieval_mode, includes_llm=False))
+        if includes_llm:
+            components.append("llm")
         if not components:
             return False
         with self._lock:
             is_cold = any(component not in self._warm_components for component in components)
-            self._warm_components.update(components)
+            if succeeded:
+                self._warm_components.update(components)
             return is_cold
 
 
@@ -367,8 +371,8 @@ class MetricsRegistry:
         end_to_end_ms: float,
         stage_latencies_ms: Mapping[str, float | None],
         ttft_ms: float | None = None,
-        input_tokens: int = 0,
-        output_tokens: int = 0,
+        input_tokens: int | None = 0,
+        output_tokens: int | None = 0,
         embedding_tokens: int = 0,
         cost: CostBreakdown | None = None,
     ) -> None:
@@ -410,11 +414,11 @@ class MetricsRegistry:
                     cold_start=cold_label,
                 ).observe(value)
 
-        if input_tokens > 0:
+        if input_tokens is not None and input_tokens > 0:
             self.tokens_total.labels(retrieval_mode=safe_mode, token_type="input").inc(
                 input_tokens
             )
-        if output_tokens > 0:
+        if output_tokens is not None and output_tokens > 0:
             self.tokens_total.labels(retrieval_mode=safe_mode, token_type="output").inc(
                 output_tokens
             )

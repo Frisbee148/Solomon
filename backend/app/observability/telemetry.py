@@ -184,7 +184,7 @@ def filter_executed_stage_latencies(
             continue
         if value is None:
             continue
-        if _is_valid_number(value):
+        if _is_valid_number(value) and value > 0.0:
             filtered[key] = float(value)
     return filtered
 
@@ -278,11 +278,11 @@ class TelemetryRecorder:
         safe_ttft = float(ttft_ms) if ttft_ms is not None and _is_valid_number(ttft_ms) else None
 
         resolved_cost = estimated_cost_usd
-        if resolved_cost is None and self._cost_calculator is not None:
+        if resolved_cost is None and self._cost_calculator is not None and status_code < 400:
             breakdown = self._cost_calculator.estimate(
                 model=llm_model,
-                input_tokens=input_tokens or 0,
-                output_tokens=output_tokens or 0,
+                input_tokens=input_tokens,
+                output_tokens=output_tokens,
                 embedding_tokens=embedding_tokens or 0,
                 rerank_calls=rerank_calls,
             )
@@ -463,15 +463,17 @@ class TelemetryContext:
         rewritten_query: str = "",
         error_type: str | None = None,
         ttft_ms: float | None = None,
-        input_tokens: int = 0,
-        output_tokens: int = 0,
+        input_tokens: int | None = None,
+        output_tokens: int | None = None,
         llm_model: str | None = None,
     ) -> None:
         safe_mode = normalize_retrieval_mode(retrieval_mode)
+        succeeded = status_code < 400
         cold_start = self.cold_start_tracker.claim(
             safe_mode,
             includes_llm=includes_llm,
             cache_hit=cache_hit,
+            succeeded=succeeded,
         )
         request.state.cold_start = cold_start
 
@@ -483,7 +485,7 @@ class TelemetryContext:
         embedding_executed = (
             not cache_hit
             and safe_mode != "bm25"
-            and status_code < 400
+            and succeeded
             and (filtered_stages.get("query_embedding") or 0.0) > 0.0
         )
         embedding_tokens = estimate_token_count(rewritten_query) if embedding_executed else 0
@@ -494,13 +496,38 @@ class TelemetryContext:
         )
         rerank_calls = 1 if rerank_executed else 0
 
-        cost: CostBreakdown = self.cost_calculator.estimate(
-            model=llm_model,
-            input_tokens=input_tokens,
-            output_tokens=output_tokens,
-            embedding_tokens=embedding_tokens,
-            rerank_calls=rerank_calls,
-        )
+        if includes_llm:
+            if not succeeded or input_tokens is None or output_tokens is None:
+                resolved_input_tokens: int | None = None
+                resolved_output_tokens: int | None = None
+                cost: CostBreakdown | None = None
+                resolved_cost_usd: float | None = None
+            else:
+                resolved_input_tokens = input_tokens
+                resolved_output_tokens = output_tokens
+                cost = self.cost_calculator.estimate(
+                    model=llm_model,
+                    input_tokens=resolved_input_tokens,
+                    output_tokens=resolved_output_tokens,
+                    embedding_tokens=embedding_tokens,
+                    rerank_calls=rerank_calls,
+                )
+                resolved_cost_usd = cost.total_cost_usd
+        else:
+            resolved_input_tokens = None
+            resolved_output_tokens = None
+            if not succeeded:
+                cost = None
+                resolved_cost_usd = None
+            else:
+                cost = self.cost_calculator.estimate(
+                    model=None,
+                    input_tokens=0,
+                    output_tokens=0,
+                    embedding_tokens=embedding_tokens,
+                    rerank_calls=rerank_calls,
+                )
+                resolved_cost_usd = cost.total_cost_usd
 
         self.metrics.observe_pipeline(
             endpoint=endpoint,
@@ -511,8 +538,8 @@ class TelemetryContext:
             end_to_end_ms=end_to_end_ms,
             stage_latencies_ms=filtered_stages,
             ttft_ms=ttft_ms,
-            input_tokens=input_tokens,
-            output_tokens=output_tokens,
+            input_tokens=resolved_input_tokens,
+            output_tokens=resolved_output_tokens,
             embedding_tokens=embedding_tokens,
             cost=cost,
         )
@@ -548,11 +575,11 @@ class TelemetryContext:
                     cold_start=cold_start,
                     error_type=error_type,
                     ttft_ms=ttft_ms,
-                    input_tokens=input_tokens if includes_llm else None,
-                    output_tokens=output_tokens if includes_llm else None,
+                    input_tokens=resolved_input_tokens,
+                    output_tokens=resolved_output_tokens,
                     embedding_tokens=embedding_tokens,
                     rerank_calls=rerank_calls,
-                    estimated_cost_usd=cost.total_cost_usd,
+                    estimated_cost_usd=resolved_cost_usd,
                     llm_model=llm_model,
                     commit=True,
                 )

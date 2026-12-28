@@ -158,6 +158,8 @@ async def query_papers(
                 stage_latencies_ms={},
                 cache_hit=False,
                 includes_llm=True,
+                input_tokens=None,
+                output_tokens=None,
                 error_type=type(exc).__name__,
             )
         raise HTTPException(status_code=status_code, detail=str(exc), headers=headers) from exc
@@ -222,6 +224,8 @@ async def stream_query_papers(
                 stage_latencies_ms={},
                 cache_hit=False,
                 includes_llm=True,
+                input_tokens=None,
+                output_tokens=None,
                 error_type=type(exc).__name__,
             )
         raise HTTPException(status_code=status_code, detail=str(exc), headers=headers) from exc
@@ -293,6 +297,8 @@ async def stream_query_papers(
                         stage_latencies_ms={},
                         cache_hit=False,
                         includes_llm=True,
+                        input_tokens=None,
+                        output_tokens=None,
                         error_type=stream_error_type or "StreamIncomplete",
                     )
 

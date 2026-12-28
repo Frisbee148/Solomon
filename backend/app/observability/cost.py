@@ -15,8 +15,8 @@ class CostBreakdown:
     model: str | None
     embedding_model: str | None
     reranker_model: str | None
-    input_tokens: int
-    output_tokens: int
+    input_tokens: int | None
+    output_tokens: int | None
     embedding_tokens: int
     rerank_calls: int
     llm_input_cost_usd: float | None
@@ -97,16 +97,16 @@ class CostCalculator:
     def estimate(
         self,
         model: str | None,
-        input_tokens: int = 0,
-        output_tokens: int = 0,
+        input_tokens: int | None = 0,
+        output_tokens: int | None = 0,
         embedding_tokens: int = 0,
         rerank_calls: int = 0,
         *,
         embedding_model: str | None = None,
         reranker_model: str | None = None,
     ) -> CostBreakdown:
-        safe_input = max(0, int(input_tokens))
-        safe_output = max(0, int(output_tokens))
+        safe_input = None if input_tokens is None else max(0, int(input_tokens))
+        safe_output = None if output_tokens is None else max(0, int(output_tokens))
         safe_embedding = max(0, int(embedding_tokens))
         safe_rerank = max(0, int(rerank_calls))
 
@@ -118,9 +118,20 @@ class CostCalculator:
         )
 
         pricing_configured = True
-        if model is None and safe_input == 0 and safe_output == 0:
-            llm_input_cost: float | None = 0.0
-            llm_output_cost: float | None = 0.0
+        if model is None and safe_input in (None, 0) and safe_output in (None, 0):
+            if safe_input is None and safe_output is None or (
+                safe_input == 0 and safe_output == 0
+            ):
+                llm_input_cost: float | None = 0.0
+                llm_output_cost: float | None = 0.0
+            else:
+                llm_input_cost = None
+                llm_output_cost = None
+                pricing_configured = False
+        elif safe_input is None or safe_output is None:
+            llm_input_cost = None
+            llm_output_cost = None
+            pricing_configured = False
         else:
             in_rate = self._lookup_rate(model, "input_per_1m")
             out_rate = self._lookup_rate(model, "output_per_1m")
