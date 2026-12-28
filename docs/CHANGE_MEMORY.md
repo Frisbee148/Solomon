@@ -24,7 +24,7 @@ Git-backed chronological record of architectural milestones, changes, rationale,
 - **Why:** Establish a reproducible, comment-free, schema-enforced foundation on isolated port `5434` without pulling multi-GB CUDA wheels on a CPU-only machine and without committing secrets or the 67 MB reference archive.
 - **Verification:** Verified `docker compose config -q`, `alembic upgrade head`, TDD RED (`ModuleNotFoundError`) -> GREEN (`pytest`), Ruff check, and zero-comment token scan.
 
-## Task 1 Fix Round 1 — `uv` Image Pin, Runtime Venv Invocation & `updated_at` Refresh
+## `6fba454` — Task 1 Fix Round 1 — `uv` Image Pin, Runtime Venv Invocation & `updated_at` Refresh
 - **What:**
   - Pinned `Dockerfile` builder image from `ghcr.io/astral-sh/uv:0.5.14` to `ghcr.io/astral-sh/uv:0.12.3` to match `uv.lock` (`version = 1`, `revision = 3`) and switched runtime `CMD` and `docker-compose.yml` healthcheck from `uv run --no-dev` to `/app/.venv/bin/uvicorn` and `/app/.venv/bin/python`.
   - Updated `CorpusStateRepository.bump_corpus_version()` in `backend/app/db/repositories.py` to set `"updated_at": func.now()` on conflict update.
@@ -127,7 +127,7 @@ Git-backed chronological record of architectural milestones, changes, rationale,
 - **Why:** Complete production-grade telemetry, independent latency percentile accuracy, transparent cost accounting, API resilience/hardening, and single-entrypoint FastAPI DI wiring (`uvicorn app.main:app`) before building the evaluation framework.
 - **Verification:** TDD RED (`ModuleNotFoundError: No module named 'app.api.v1.health'`) -> GREEN (`uv run pytest backend/tests -v`: 65 passed in 5.03s, 0 warnings), `uv run ruff check backend/` (`All checks passed!`), `docker compose config -q` (exit 0), and AST/tokenize/YAML/JSON zero-comment scan (`ZERO_COMMENT_SCAN_OK (py=55, yaml=4, json=1)`).
 
-## Task 6 Fix Round 1 — Null Tokens/Cost on Failed LLM Calls, Accurate Cold-Start Tracking & Zero-Stage Filtering
+## `bc23be7` — Task 6 Fix Round 1 — Null Tokens/Cost on Failed LLM Calls, Accurate Cold-Start Tracking & Zero-Stage Filtering
 - **What:**
   - `backend/app/observability/cost.py`: made `CostBreakdown.input_tokens`/`output_tokens` and `CostCalculator.estimate(...)` token arguments nullable (`int | None`), returning `None` costs and `pricing_configured=False` when LLM token usage is unknown (while preserving `0.0` LLM cost for explicit retrieval-only calls with `model=None` and matching `0`/`None` pairs).
   - `backend/app/observability/telemetry.py`, `backend/app/api/v1/query.py`: made `TelemetryContext.record_event()` accept nullable `input_tokens`/`output_tokens`, explicitly persisted SQL `NULL` for `input_tokens`, `output_tokens`, and `estimated_cost_usd` on failed/incomplete LLM calls (`status_code >= 400` or missing token usage), skipped auto-estimating cost on `status_code >= 400` in `TelemetryRecorder.record_query()`, passed `succeeded=(status_code < 400)` to `ColdStartTracker.claim()`, and enforced `value > 0.0` in `filter_executed_stage_latencies()` on both cache hits and cache misses.

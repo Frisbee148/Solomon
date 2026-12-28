@@ -67,7 +67,7 @@ def _elapsed_ms(start: float) -> float:
 
 
 def _base_latencies(retrieval_latencies: dict[str, float]) -> dict[str, float | None]:
-    latencies: dict[str, float | None] = {key: 0.0 for key in GENERATION_STAGE_LATENCY_KEYS}
+    latencies: dict[str, float | None] = dict.fromkeys(GENERATION_STAGE_LATENCY_KEYS, 0.0)
     for key in STAGE_LATENCY_KEYS:
         latencies[key] = float(retrieval_latencies.get(key, 0.0))
     latencies["llm_ttft"] = None

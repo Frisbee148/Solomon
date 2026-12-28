@@ -2,6 +2,7 @@ import asyncio
 import io
 import json
 import logging
+import re
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -801,8 +802,6 @@ def test_infra_provisioning_files_match_metrics_registry() -> None:
             exported_names.add(f"{family.name}_count")
         for sample in family.samples:
             exported_names.add(sample.name)
-
-    import re
 
     referenced: set[str] = set()
     for panel in dashboard["panels"]:
