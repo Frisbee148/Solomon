@@ -79,7 +79,7 @@ Git-backed chronological record of architectural milestones, changes, rationale,
   - `docs/CHANGE_MEMORY.md`: stamped `defbed6` on the Task 3 Fix Round 1 heading.
 - **Why:** Keep Tasks 1–3 free of redundant logic, unused test overrides, and export ordering drift before starting Task 4.
 
-## Task 4 — OpenAI-Compatible Async LLM Client, Circuit Breaker, Streaming TTFT & RAG Query API
+## `d6f3ed0` — Task 4 — OpenAI-Compatible Async LLM Client, Circuit Breaker, Streaming TTFT & RAG Query API
 - **What:**
   - Added comment-free generation package under `backend/app/generation/`: `circuit_breaker.py` (`CircuitState`, `CircuitBreakerOpenError`, thread-safe `CircuitBreaker` with single in-flight `HALF_OPEN` probe and `release_probe()`), `llm_client.py` (`LLMClientProtocol`, `LLMResponse`, `StreamEvent`, typed `LLMConfigurationError`/`LLMTimeoutError`/`LLMProviderError`, async `httpx` `OpenAICompatLLMClient` with Hugging Face Router primary, explicit optional Ollama fallback, lazy `hf_token` validation, exponential backoff retries on `429`/`5xx`/transport errors, and SSE streaming with exact `ttft_ms` vs `generation_ms`), `prompts.py` (`ABSTENTION_PHRASE`, `SYSTEM_PROMPT`, `CitationRecord`, `[C1]`/`[C2]` context rendering, abstention detection, and bracketed marker parsing ignoring out-of-range markers), and `service.py` (`RAGGenerationService`, `RAGAnswer`, `RAGStreamEvent`, `GENERATION_STAGE_LATENCY_KEYS`, immediate zero-LLM abstention on empty retrieval, and Task 5 `verification` hook slot).
   - Added Pydantic v2 schemas (`backend/app/schemas/query.py`: `QueryRequest`, `CitationSchema`, `QueryResponse`) and FastAPI `/api/v1/query` router (`backend/app/api/v1/query.py`: `POST /` JSON + `POST /stream` SSE with pre-stream HTTP 502/503/504 + `Retry-After` mapping and mid-stream SSE `error` event handling); exported `query_router` and query schemas in package `__init__.py` files.
@@ -87,3 +87,13 @@ Git-backed chronological record of architectural milestones, changes, rationale,
   - Updated `FILE_ROLES.md`, `docs/ROADMAP.md` (M4 checked off), and documented Janitor Gate #1 (`de78d7e`) above.
 - **Why:** Provide a resilient, non-blocking, provider-agnostic generation layer decoupled from `RetrievalOrchestrator` and ready for Task 5's `ClaimVerifier` and Task 6's observability/cost tracking.
 - **Verification:** TDD RED (`ModuleNotFoundError: No module named 'app.api.v1.query'`) -> GREEN (`uv run pytest backend/tests -v`: 45 passed, 0 warnings), `uv run ruff check backend/`, and AST/tokenize zero-comment scan.
+
+## Task 4 Fix Round 1 — Half-Open Probe Release on 4xx, Deterministic Stream Closing & Error Secret Redaction
+- **What:**
+  - `backend/app/generation/llm_client.py`: removed `settled = True` on non-retryable `4xx` branches in both `_complete_endpoint` and `_stream_endpoint` so `finally:` calls `endpoint.breaker.release_probe()` without counting client errors as upstream outages (fixing permanent `HALF_OPEN` deadlock); updated `_truncate_error_body` to redact `endpoint.api_key.strip()` as `[REDACTED]` before compacting/truncating across all 4 error-body call sites.
+  - `backend/app/generation/service.py`: wrapped `self._llm_client.stream(...)` in `async with contextlib.aclosing(...) as llm_stream:` in both `answer(..., stream=True)` and `stream_answer()` for deterministic inner generator cleanup.
+  - `backend/app/api/v1/query.py`: added `except BaseException:` on pre-stream `anext(stream_iter, None)` in `stream_query_papers` to close `stream_iter` on any unexpected pre-stream error or cancellation.
+  - `backend/tests/test_generation.py`: added 3 regression tests (`test_half_open_probe_non_retryable_4xx_releases_probe_and_recovers`, `test_service_stream_answer_closes_inner_stream_on_early_aclose`, `test_error_body_redacts_api_key_in_complete_and_stream`).
+  - Stamped `d6f3ed0` on the Task 4 heading above.
+- **Why:** Eliminate permanent `HALF_OPEN` breaker deadlock on 4xx probes, prevent leaked async LLM streams on disconnect or pre-stream exceptions, and prevent bearer-token leakage in upstream HTTP/SSE error messages.
+- **Verification:** TDD RED (3 new tests failed: `CircuitBreakerOpenError`, `closed` remained `False`, raw token leaked) -> GREEN (`uv run pytest backend/tests -v`: 48 passed in 3.67s, 0 warnings), `uv run ruff check backend/` (`All checks passed!`), and zero-comment scan (`ZERO_COMMENT_SCAN_OK (42 files)`).

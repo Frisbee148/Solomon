@@ -147,8 +147,16 @@ def _extract_usage(payload: Mapping[str, Any]) -> tuple[int, int]:
     return max(0, input_tokens), max(0, output_tokens)
 
 
-def _truncate_error_body(raw_body: str, limit: int = 300) -> str:
-    compact = " ".join(raw_body.split())
+def _truncate_error_body(
+    raw_body: str,
+    *,
+    secret: str | None = None,
+    limit: int = 300,
+) -> str:
+    sanitized = raw_body
+    if secret and secret.strip():
+        sanitized = sanitized.replace(secret.strip(), "[REDACTED]")
+    compact = " ".join(sanitized.split())
     if len(compact) <= limit:
         return compact
     return f"{compact[:limit]}..."
@@ -371,7 +379,7 @@ class OpenAICompatLLMClient:
                         continue
                     endpoint.breaker.record_failure()
                     settled = True
-                    detail = _truncate_error_body(response.text)
+                    detail = _truncate_error_body(response.text, secret=endpoint.api_key)
                     raise LLMProviderError(
                         f"LLM provider {endpoint.provider} returned HTTP "
                         f"{response.status_code}: {detail}",
@@ -380,8 +388,7 @@ class OpenAICompatLLMClient:
                     )
 
                 if response.status_code >= 400:
-                    settled = True
-                    detail = _truncate_error_body(response.text)
+                    detail = _truncate_error_body(response.text, secret=endpoint.api_key)
                     raise LLMProviderError(
                         f"LLM provider {endpoint.provider} rejected request with HTTP "
                         f"{response.status_code}: {detail}",
@@ -533,7 +540,7 @@ class OpenAICompatLLMClient:
                                 continue
                             endpoint.breaker.record_failure()
                             settled = True
-                            detail = _truncate_error_body(raw_error)
+                            detail = _truncate_error_body(raw_error, secret=endpoint.api_key)
                             raise LLMProviderError(
                                 f"LLM provider {endpoint.provider} returned HTTP "
                                 f"{response.status_code}: {detail}",
@@ -543,8 +550,7 @@ class OpenAICompatLLMClient:
 
                         if response.status_code >= 400:
                             raw_error = (await response.aread()).decode("utf-8", errors="replace")
-                            settled = True
-                            detail = _truncate_error_body(raw_error)
+                            detail = _truncate_error_body(raw_error, secret=endpoint.api_key)
                             raise LLMProviderError(
                                 f"LLM provider {endpoint.provider} rejected request with HTTP "
                                 f"{response.status_code}: {detail}",

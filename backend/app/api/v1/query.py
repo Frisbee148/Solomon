@@ -137,6 +137,9 @@ async def stream_query_papers(
         await stream_iter.aclose()
         status_code, headers = _map_llm_exception(exc)
         raise HTTPException(status_code=status_code, detail=str(exc), headers=headers) from exc
+    except BaseException:
+        await stream_iter.aclose()
+        raise
 
     async def event_generator() -> AsyncIterator[str]:
         try:

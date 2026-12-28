@@ -741,3 +741,214 @@ async def test_stream_midstream_error_emits_sse_error_event() -> None:
     assert events[1][0] == "error"
     assert events[1][1]["status_code"] == 504
     assert events[1][1]["error_type"] == "LLMTimeoutError"
+
+
+async def test_half_open_probe_non_retryable_4xx_releases_probe_and_recovers() -> None:
+    clock = FakeClock()
+    breaker = CircuitBreaker(failure_threshold=1, recovery_timeout_s=10.0, clock=clock)
+    status_sequence = [503, 400, 200]
+    call_idx = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal call_idx
+        status_code = status_sequence[call_idx]
+        call_idx += 1
+        if status_code == 200:
+            return httpx.Response(
+                200,
+                json={
+                    "model": "Qwen/Qwen2.5-7B-Instruct",
+                    "choices": [{"message": {"content": "Recovered after 400."}}],
+                    "usage": {"prompt_tokens": 5, "completion_tokens": 4},
+                },
+            )
+        return httpx.Response(status_code, json={"error": f"err-{status_code}"})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
+        client = OpenAICompatLLMClient(
+            base_url="https://router.huggingface.co/v1",
+            model="Qwen/Qwen2.5-7B-Instruct",
+            api_key="test-token",
+            max_retries=0,
+            circuit_breaker=breaker,
+            http_client=http_client,
+        )
+        with pytest.raises(LLMProviderError) as err_503:
+            await client.complete([{"role": "user", "content": "q"}])
+        assert err_503.value.status_code == 503
+        assert breaker.state == CircuitState.OPEN
+
+        clock.advance(11.0)
+        with pytest.raises(LLMProviderError) as err_400:
+            await client.complete([{"role": "user", "content": "q"}])
+        assert err_400.value.status_code == 400
+        assert breaker.state == CircuitState.HALF_OPEN
+
+        recovered = await client.complete([{"role": "user", "content": "q"}])
+        assert recovered.text == "Recovered after 400."
+        assert breaker.state == CircuitState.CLOSED
+        assert breaker.failure_count == 0
+
+    stream_breaker = CircuitBreaker(failure_threshold=1, recovery_timeout_s=10.0, clock=clock)
+    stream_statuses = [503, 400, 200]
+    stream_idx = 0
+
+    def stream_handler(request: httpx.Request) -> httpx.Response:
+        nonlocal stream_idx
+        status_code = stream_statuses[stream_idx]
+        stream_idx += 1
+        if status_code == 200:
+            return httpx.Response(
+                200,
+                headers={"content-type": "text/event-stream"},
+                stream=DelayedSSEStream(
+                    [
+                        (
+                            0.0,
+                            f"data: {json.dumps({'choices': [{'delta': {'content': 'OK'}}]})}",
+                        ),
+                        (0.0, "data: [DONE]"),
+                    ]
+                ),
+            )
+        return httpx.Response(status_code, json={"error": f"stream-err-{status_code}"})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(stream_handler)) as http_client:
+        client = OpenAICompatLLMClient(
+            base_url="https://router.huggingface.co/v1",
+            model="Qwen/Qwen2.5-7B-Instruct",
+            api_key="test-token",
+            max_retries=0,
+            circuit_breaker=stream_breaker,
+            http_client=http_client,
+        )
+        with pytest.raises(LLMProviderError):
+            async for _ in client.stream([{"role": "user", "content": "q"}]):
+                pass
+        assert stream_breaker.state == CircuitState.OPEN
+
+        clock.advance(11.0)
+        with pytest.raises(LLMProviderError) as stream_err_400:
+            async for _ in client.stream([{"role": "user", "content": "q"}]):
+                pass
+        assert stream_err_400.value.status_code == 400
+        assert stream_breaker.state == CircuitState.HALF_OPEN
+
+        tokens = [
+            ev.delta
+            async for ev in client.stream([{"role": "user", "content": "q"}])
+            if ev.event_type == "token"
+        ]
+        assert tokens == ["OK"]
+        assert stream_breaker.state == CircuitState.CLOSED
+
+
+async def test_service_stream_answer_closes_inner_stream_on_early_aclose() -> None:
+    closed = False
+
+    class TrackingStreamLLMClient:
+        async def complete(
+            self,
+            messages: list[dict[str, str]],
+            max_tokens: int = 1024,
+            temperature: float = 0.0,
+            timeout_s: float | None = None,
+        ) -> LLMResponse:
+            raise AssertionError("complete should not be called")
+
+        async def stream(
+            self,
+            messages: list[dict[str, str]],
+            max_tokens: int = 1024,
+            temperature: float = 0.0,
+            timeout_s: float | None = None,
+        ) -> AsyncIterator[StreamEvent]:
+            nonlocal closed
+            try:
+                yield StreamEvent(event_type="token", delta="first ")
+                yield StreamEvent(event_type="token", delta="second")
+            finally:
+                closed = True
+
+    retriever = FakeRetriever(make_retrieval_result([make_chunk("1706.03762:p3:c0")]))
+    service = RAGGenerationService(retriever=retriever, llm_client=TrackingStreamLLMClient())
+    stream_iter = service.stream_answer("attention", RetrievalConfig(mode=RetrievalMode.BM25))
+    first = await anext(stream_iter)
+    assert first.event_type == "token"
+    assert first.delta == "first "
+    assert closed is False
+
+    await stream_iter.aclose()
+    assert closed is True
+
+    class FailingFirstEventService:
+        async def stream_answer(
+            self,
+            query: str,
+            config: RetrievalConfig,
+            *,
+            max_tokens: int = 1024,
+            temperature: float = 0.0,
+            timeout_s: float | None = None,
+        ) -> AsyncIterator[Any]:
+            nonlocal closed
+            closed = False
+            try:
+                raise RuntimeError("unexpected pre-stream failure")
+                yield
+            finally:
+                closed = True
+
+    app = FastAPI()
+    app.include_router(query_router)
+    app.dependency_overrides[get_rag_generation_service] = lambda: FailingFirstEventService()
+    with pytest.raises(RuntimeError, match="unexpected pre-stream failure"):
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as api:
+            await api.post("/api/v1/query/stream", json={"query": "attention"})
+    assert closed is True
+
+
+async def test_error_body_redacts_api_key_in_complete_and_stream() -> None:
+    secret = "hf_super_secret_token_value_12345"
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            401,
+            text=f"Unauthorized for token {secret} in Authorization header {secret}",
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
+        client = OpenAICompatLLMClient(
+            base_url="https://router.huggingface.co/v1",
+            model="Qwen/Qwen2.5-7B-Instruct",
+            api_key=secret,
+            max_retries=0,
+            http_client=http_client,
+        )
+        with pytest.raises(LLMProviderError) as complete_err:
+            await client.complete([{"role": "user", "content": "q"}])
+        assert secret not in str(complete_err.value)
+        assert "[REDACTED]" in str(complete_err.value)
+
+        with pytest.raises(LLMProviderError) as stream_err:
+            async for _ in client.stream([{"role": "user", "content": "q"}]):
+                pass
+        assert secret not in str(stream_err.value)
+        assert "[REDACTED]" in str(stream_err.value)
+
+    def long_handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(503, text=("x" * 290) + secret + " tail")
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(long_handler)) as http_client:
+        client = OpenAICompatLLMClient(
+            base_url="https://router.huggingface.co/v1",
+            model="Qwen/Qwen2.5-7B-Instruct",
+            api_key=secret,
+            max_retries=0,
+            http_client=http_client,
+        )
+        with pytest.raises(LLMProviderError) as boundary_err:
+            await client.complete([{"role": "user", "content": "q"}])
+        assert secret not in str(boundary_err.value)
+        assert "hf_super_s" not in str(boundary_err.value)
+        assert "[REDACTED]" in str(boundary_err.value)

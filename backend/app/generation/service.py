@@ -1,3 +1,4 @@
+import contextlib
 import time
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
@@ -112,14 +113,17 @@ class RAGGenerationService:
 
         if stream:
             llm_response: LLMResponse | None = None
-            async for event in self._llm_client.stream(
-                messages,
-                max_tokens=max_tokens,
-                temperature=temperature,
-                timeout_s=timeout_s,
-            ):
-                if event.event_type == "done":
-                    llm_response = event.response
+            async with contextlib.aclosing(
+                self._llm_client.stream(
+                    messages,
+                    max_tokens=max_tokens,
+                    temperature=temperature,
+                    timeout_s=timeout_s,
+                )
+            ) as llm_stream:
+                async for event in llm_stream:
+                    if event.event_type == "done":
+                        llm_response = event.response
             if llm_response is None:
                 raise RuntimeError("LLM stream finished without a completion event")
         else:
@@ -168,16 +172,19 @@ class RAGGenerationService:
         latencies["context_construction"] = _elapsed_ms(context_start)
 
         llm_response: LLMResponse | None = None
-        async for event in self._llm_client.stream(
-            messages,
-            max_tokens=max_tokens,
-            temperature=temperature,
-            timeout_s=timeout_s,
-        ):
-            if event.event_type == "token":
-                yield RAGStreamEvent(event_type="token", delta=event.delta)
-            elif event.event_type == "done":
-                llm_response = event.response
+        async with contextlib.aclosing(
+            self._llm_client.stream(
+                messages,
+                max_tokens=max_tokens,
+                temperature=temperature,
+                timeout_s=timeout_s,
+            )
+        ) as llm_stream:
+            async for event in llm_stream:
+                if event.event_type == "token":
+                    yield RAGStreamEvent(event_type="token", delta=event.delta)
+                elif event.event_type == "done":
+                    llm_response = event.response
 
         if llm_response is None:
             raise RuntimeError("LLM stream finished without a completion event")
