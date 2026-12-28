@@ -3,12 +3,20 @@ from pathlib import Path
 
 import pytest
 from pydantic import ValidationError
-from sqlalchemy import select, text
+from sqlalchemy import select, text, update
 from sqlalchemy.exc import IntegrityError
 
 from app.config import Settings, get_settings
-from app.db.models import Chunk, Experiment, ExperimentSample, IngestionJob, Paper, QueryTelemetry
-from app.db.repositories import CorpusStateRepository
+from app.db.models import (
+    Chunk,
+    Experiment,
+    ExperimentSample,
+    IngestionJob,
+    Paper,
+    QueryTelemetry,
+    SystemState,
+)
+from app.db.repositories import CORPUS_VERSION_KEY, CorpusStateRepository
 from app.db.session import DatabaseManager
 from tests.conftest import TEST_DATABASE_URL
 
@@ -49,9 +57,34 @@ def test_settings_rejects_invalid_chunk_overlap_and_pricing_json() -> None:
 
 def test_get_settings_returns_cached_instance() -> None:
     get_settings.cache_clear()
-    first = get_settings()
-    second = get_settings()
-    assert first is second
+    try:
+        first = get_settings()
+        second = get_settings()
+        assert first is second
+    finally:
+        get_settings.cache_clear()
+
+
+async def test_bump_corpus_version_advances_updated_at(db_session) -> None:
+    stale_timestamp = datetime(2020, 1, 1, tzinfo=UTC)
+    await db_session.execute(
+        update(SystemState)
+        .where(SystemState.key == CORPUS_VERSION_KEY)
+        .values(updated_at=stale_timestamp)
+    )
+    await db_session.flush()
+
+    repo = CorpusStateRepository(db_session)
+    v0 = await repo.get_corpus_version()
+    v1 = await repo.bump_corpus_version()
+    assert v1 == v0 + 1
+
+    refreshed_at = (
+        await db_session.execute(
+            select(SystemState.updated_at).where(SystemState.key == CORPUS_VERSION_KEY)
+        )
+    ).scalar_one()
+    assert refreshed_at > stale_timestamp
 
 
 async def test_db_migration_and_cascade_and_corpus_version(db_session) -> None:

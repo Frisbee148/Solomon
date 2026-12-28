@@ -1,4 +1,4 @@
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -26,6 +26,7 @@ class CorpusStateRepository:
                 index_elements=[SystemState.key],
                 set_={
                     "int_value": SystemState.int_value + 1,
+                    "updated_at": func.now(),
                 },
             )
             .returning(SystemState.int_value)

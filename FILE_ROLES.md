@@ -20,7 +20,7 @@ Every tracked file in Solomon and its exact responsibility. Updated alongside ev
 | `backend/app/db/__init__.py` | Package marker for the database layer. |
 | `backend/app/db/models.py` | SQLAlchemy 2 ORM models: `Base`, `SystemState`, `Paper`, `Chunk`, `IngestionJob`, `Experiment`, `ExperimentSample`, `QueryTelemetry`. |
 | `backend/app/db/repositories.py` | Data-access helpers including atomic PostgreSQL `CorpusStateRepository` (`get_corpus_version`, `bump_corpus_version`). |
-| `backend/app/db/session.py` | `DatabaseManager` encapsulating async SQLAlchemy engine pooling, savepoint-safe async sessions, readiness connectivity checks, and graceful disposal. |
+| `backend/app/db/session.py` | `DatabaseManager` encapsulating async SQLAlchemy engine pooling, rollback-safe async sessions, readiness connectivity checks, and graceful disposal. |
 | `backend/tests/conftest.py` | Shared pytest fixtures providing transaction-isolated async PostgreSQL sessions against Docker port `5434`. |
 | `backend/tests/test_config_and_db.py` | Automated tests for case-insensitive settings loading, validation, Alembic schema/indexes, cascades, constraints, nullable metrics, corpus version bumping, and DB health check. |
 | `docs/CHANGE_MEMORY.md` | Git-backed chronological log recording what changed, why, and key verification outcomes per stage/commit. |
