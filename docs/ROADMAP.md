@@ -63,10 +63,10 @@ Consolidated from [README.md](file:///home/casp1an/Code/Solomon/README.md) and t
 - [x] Explicit provenance markers (`curated_verified` / `human_verified` vs `unverified_generated`)
 
 ## M8 — RAGAS Integration, Checkpointed Experiment Runner & Comparison APIs (Task 8)
-- [ ] RAGAS integration (`faithfulness`, `answer_relevancy`, `answer_correctness`, `context_precision`, `context_recall`) preserving `null` on upstream quota/API failures
-- [ ] Checkpointed 4-stage experiment runner (`retrieval` -> `generation` -> `citation_eval` -> `ragas_eval`) stored in PostgreSQL
-- [ ] Zero-code-change comparison across all 6 retrieval configurations with absolute & relative deltas
-- [ ] `/api/v1/experiments` and `/api/v1/dashboard` APIs distinguishing `null` from `0`
+- [x] RAGAS integration (`faithfulness`, `answer_relevancy`, `answer_correctness`, `context_precision`, `context_recall`) preserving `null` on upstream quota/API failures
+- [x] Checkpointed 4-stage experiment runner (`retrieval` -> `generation` -> `citation_eval` -> `ragas_eval`) stored in PostgreSQL
+- [x] Zero-code-change comparison across all 6 retrieval configurations with absolute & relative deltas
+- [x] `/api/v1/experiments` and `/api/v1/dashboard` APIs distinguishing `null` from `0`
 
 ## M9 — React/Vite Research Q&A & Evaluation Dashboard (Task 9)
 - [ ] Interactive Research Q&A UI with streaming responses, mode selector, abstention banner, stage latencies, and clickable `[C1]` citation drawer

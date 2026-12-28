@@ -17,6 +17,7 @@ from opentelemetry.sdk.trace.export import SpanExporter
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from app.api.v1.experiments import get_experiment_runner
 from app.api.v1.health import get_database_manager
 from app.api.v1.health import root_router as health_root_router
 from app.api.v1.papers import SessionDep, get_db_session, get_ingestion_pipeline
@@ -25,6 +26,9 @@ from app.api.v1.retrieve import OrchestratorDep, get_retrieval_orchestrator
 from app.api.v1.router import v1_router
 from app.config import Settings, get_settings
 from app.db.session import DatabaseManager
+from app.evaluation.dataset import EvalDatasetLoader
+from app.evaluation.experiment_runner import ExperimentRunner
+from app.evaluation.ragas_eval import RagasEvaluator
 from app.generation.citation_verifier import ClaimVerifier
 from app.generation.llm_client import OpenAICompatLLMClient
 from app.generation.service import RAGGenerationService
@@ -405,6 +409,23 @@ def create_app(
     def _generation_dep(orchestrator: OrchestratorDep) -> RAGGenerationService:
         return build_generation_service(orchestrator)
 
+    def _experiment_runner_dep(
+        session: SessionDep,
+        orchestrator: OrchestratorDep,
+    ) -> ExperimentRunner:
+        return ExperimentRunner(
+            session=session,
+            retriever=orchestrator,
+            llm_client=fastapi_app.state.llm_client,
+            claim_verifier=ClaimVerifier(reranker=fastapi_app.state.reranker),
+            ragas_evaluator=RagasEvaluator.from_settings(
+                resolved_settings,
+                embedder=fastapi_app.state.embedder,
+            ),
+            cost_calculator=fastapi_app.state.cost_calculator,
+            dataset_loader=EvalDatasetLoader(),
+        )
+
     def _db_manager_dep() -> DatabaseManager:
         manager = fastapi_app.state.db_manager
         if manager is None:
@@ -416,6 +437,7 @@ def create_app(
     fastapi_app.dependency_overrides[get_ingestion_pipeline] = _pipeline_dep
     fastapi_app.dependency_overrides[get_retrieval_orchestrator] = _orchestrator_dep
     fastapi_app.dependency_overrides[get_rag_generation_service] = _generation_dep
+    fastapi_app.dependency_overrides[get_experiment_runner] = _experiment_runner_dep
 
     fastapi_app.include_router(health_root_router)
     fastapi_app.include_router(v1_router)
