@@ -1,6 +1,7 @@
 import argparse
 import asyncio
 import json
+import re
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -139,6 +140,108 @@ _CATEGORY_KEYWORDS: dict[EvalCategory, tuple[str, ...]] = {
     ),
 }
 
+_TOPIC_STOPWORDS: frozenset[str] = frozenset(
+    {
+        "about",
+        "across",
+        "after",
+        "also",
+        "among",
+        "analysis",
+        "approach",
+        "based",
+        "between",
+        "both",
+        "could",
+        "data",
+        "does",
+        "each",
+        "from",
+        "have",
+        "into",
+        "large",
+        "many",
+        "model",
+        "models",
+        "more",
+        "most",
+        "other",
+        "over",
+        "page",
+        "paper",
+        "papers",
+        "result",
+        "results",
+        "section",
+        "show",
+        "shows",
+        "some",
+        "such",
+        "table",
+        "than",
+        "that",
+        "their",
+        "them",
+        "then",
+        "these",
+        "they",
+        "this",
+        "those",
+        "through",
+        "used",
+        "using",
+        "when",
+        "where",
+        "which",
+        "while",
+        "with",
+        "without",
+    }
+)
+
+_ARXIV_ID_STRIP_PATTERN = re.compile(r"\b\d{4}\.\d{4,5}(?:v\d+)?\b", re.IGNORECASE)
+_PASSAGE_ID_STRIP_PATTERN = re.compile(r"\b[A-Za-z0-9._-]+:p\d+:c\d+\b", re.IGNORECASE)
+_PAGE_REF_STRIP_PATTERN = re.compile(r"\b(?:page\s+\d+|p\.\s*\d+)\b", re.IGNORECASE)
+_ALPHA_TERM_PATTERN = re.compile(r"[a-z]{4,}")
+
+_SINGLE_FACETS: tuple[str, ...] = (
+    "core claim",
+    "design rationale",
+    "training setup",
+    "empirical evidence",
+    "optimization detail",
+    "inductive bias",
+    "memory footprint",
+    "scaling behavior",
+    "generalization property",
+    "evaluation protocol",
+    "computational trade-off",
+    "theoretical motivation",
+    "error characteristic",
+    "representation choice",
+    "architectural constraint",
+    "practical implication",
+)
+
+_MULTI_FACETS: tuple[str, ...] = (
+    "architectural trade-offs",
+    "modeling assumptions",
+    "empirical generalization",
+    "memory efficiency",
+    "scaling behavior",
+    "computational complexity",
+    "training pipelines",
+    "inference characteristics",
+    "benchmark performance",
+    "design motivations",
+    "deployment constraints",
+    "representation learning",
+    "failure modes",
+    "robustness properties",
+    "inductive biases",
+    "optimization dynamics",
+)
+
 _UNANSWERABLE_EXPECTED = (
     "Insufficient evidence in the indexed arXiv corpus to answer this question; "
     "the system should abstain."
@@ -183,8 +286,8 @@ CURATED_SPECS: tuple[CuratedSpec, ...] = (
         arxiv_ids=("1706.03762",),
         keywords=("attention", "transformer", "recurrence"),
         question=(
-            "In 'Attention Is All You Need' (1706.03762), what core sequence transduction "
-            "mechanism replaces recurrence and convolutions?"
+            "In 'Attention Is All You Need', what core sequence transduction mechanism "
+            "replaces recurrence and convolutions?"
         ),
         expected_answer=(
             "The Transformer architecture relies entirely on self-attention mechanisms to "
@@ -198,8 +301,7 @@ CURATED_SPECS: tuple[CuratedSpec, ...] = (
         arxiv_ids=("1810.04805",),
         keywords=("bidirectional", "masked", "bert"),
         question=(
-            "In BERT (1810.04805), what pre-training objective enables deep bidirectional "
-            "representations?"
+            "In BERT, what pre-training objective enables deep bidirectional representations?"
         ),
         expected_answer=(
             "BERT uses masked language modeling (MLM) to pre-train deep bidirectional "
@@ -212,7 +314,7 @@ CURATED_SPECS: tuple[CuratedSpec, ...] = (
         arxiv_ids=("2005.11401",),
         keywords=("parametric", "non-parametric", "retrieval"),
         question=(
-            "In RAG (2005.11401), how does the model combine parametric and "
+            "In Retrieval-Augmented Generation, how does the model combine parametric and "
             "non-parametric memory?"
         ),
         expected_answer=(
@@ -240,8 +342,8 @@ CURATED_SPECS: tuple[CuratedSpec, ...] = (
         arxiv_ids=("2004.04906",),
         keywords=("dual-encoder", "inner product", "negative"),
         question=(
-            "What dual-encoder training methodology does DPR (2004.04906) use for dense "
-            "passage retrieval?"
+            "What dual-encoder training methodology does Dense Passage Retrieval use for "
+            "learning question and passage embeddings?"
         ),
         expected_answer=(
             "DPR trains separate BERT-based question and passage encoders using inner-product "
@@ -254,8 +356,8 @@ CURATED_SPECS: tuple[CuratedSpec, ...] = (
         arxiv_ids=("2203.02155",),
         keywords=("rlhf", "reward", "ppo"),
         question=(
-            "Describe the three-stage fine-tuning workflow used by InstructGPT (2203.02155) "
-            "to align language models with human feedback."
+            "Describe the three-stage fine-tuning workflow used by InstructGPT to align "
+            "language models with human feedback."
         ),
         expected_answer=(
             "InstructGPT applies supervised fine-tuning on demonstrations, trains a reward "
@@ -268,8 +370,8 @@ CURATED_SPECS: tuple[CuratedSpec, ...] = (
         arxiv_ids=("2305.18290",),
         keywords=("preference", "reward", "closed-form"),
         question=(
-            "How does Direct Preference Optimization (2305.18290) eliminate explicit reward "
-            "model fitting and reinforcement learning?"
+            "How does Direct Preference Optimization eliminate explicit reward model fitting "
+            "and reinforcement learning?"
         ),
         expected_answer=(
             "DPO reparameterizes the optimal KL-constrained policy reward in closed form so "
@@ -297,8 +399,8 @@ CURATED_SPECS: tuple[CuratedSpec, ...] = (
         arxiv_ids=("1706.03762", "1810.04805"),
         keywords=("encoder", "decoder", "transformer"),
         question=(
-            "How does the encoder-only architecture of BERT (1810.04805) differ from the "
-            "encoder-decoder Transformer (1706.03762)?"
+            "How does the encoder-only architecture of BERT differ from the encoder-decoder "
+            "Transformer?"
         ),
         expected_answer=(
             "BERT stacks bidirectional Transformer encoder layers without an autoregressive "
@@ -312,8 +414,7 @@ CURATED_SPECS: tuple[CuratedSpec, ...] = (
         arxiv_ids=("2010.11929", "1706.03762"),
         keywords=("patch", "transformer", "attention"),
         question=(
-            "Compare how Vision Transformer (2010.11929) tokenizes inputs versus the text "
-            "Transformer (1706.03762)."
+            "Compare how Vision Transformer tokenizes inputs versus the text Transformer."
         ),
         expected_answer=(
             "Vision Transformer splits an image into fixed-size flattened patches with linear "
@@ -327,8 +428,8 @@ CURATED_SPECS: tuple[CuratedSpec, ...] = (
         arxiv_ids=("2401.04088", "2302.13971"),
         keywords=("expert", "router", "parameter"),
         question=(
-            "Compare the Sparse Mixture-of-Experts routing in Mixtral (2401.04088) against "
-            "the dense decoder architecture of LLaMA (2302.13971)."
+            "Compare the Sparse Mixture-of-Experts routing in Mixtral against the dense "
+            "decoder architecture of LLaMA."
         ),
         expected_answer=(
             "Mixtral routes each token to a subset of feed-forward expert networks per layer "
@@ -342,8 +443,8 @@ CURATED_SPECS: tuple[CuratedSpec, ...] = (
         arxiv_ids=("2104.09864", "1706.03762"),
         keywords=("position", "rotary", "sinusoidal"),
         question=(
-            "How does Rotary Position Embedding in RoFormer (2104.09864) differ from "
-            "absolute sinusoidal encodings in Transformer (1706.03762)?"
+            "How does Rotary Position Embedding in RoFormer differ from absolute sinusoidal "
+            "encodings in the original Transformer?"
         ),
         expected_answer=(
             "RoPE encodes relative position by rotating query and key vectors in attention, "
@@ -358,7 +459,7 @@ CURATED_SPECS: tuple[CuratedSpec, ...] = (
         keywords=("natural questions", "triviaqa", "wikipedia"),
         question=(
             "Compare the open-domain QA benchmarks and Wikipedia index setup evaluated in "
-            "RAG (2005.11401) and DPR (2004.04906)."
+            "RAG and DPR."
         ),
         expected_answer=(
             "Both papers build a dense retrieval index over Wikipedia passages and evaluate "
@@ -370,9 +471,7 @@ CURATED_SPECS: tuple[CuratedSpec, ...] = (
         preferred_split="dev",
         arxiv_ids=("2005.14165", "1910.10683"),
         keywords=("dataset", "c4", "common crawl"),
-        question=(
-            "Compare the pre-training corpora used by GPT-3 (2005.14165) and T5 (1910.10683)."
-        ),
+        question="Compare the pre-training corpora used by GPT-3 and T5.",
         expected_answer=(
             "GPT-3 trains on a filtered mixture led by Common Crawl alongside WebText2, Books, "
             "and Wikipedia, while T5 introduces the Colossal Clean Crawled Corpus (C4)."
@@ -385,7 +484,7 @@ CURATED_SPECS: tuple[CuratedSpec, ...] = (
         keywords=("data", "token", "training"),
         question=(
             "Compare the pre-training data scale and corpus composition reported in LLaMA "
-            "(2302.13971) and Llama 2 (2307.09288)."
+            "and Llama 2."
         ),
         expected_answer=(
             "Llama 2 expands pre-training on a refreshed public data mix with substantially "
@@ -398,8 +497,7 @@ CURATED_SPECS: tuple[CuratedSpec, ...] = (
         arxiv_ids=("2203.15556", "2302.13971"),
         keywords=("token", "dataset", "scaling"),
         question=(
-            "How do the training dataset token budgets compare between Chinchilla "
-            "(2203.15556) and LLaMA (2302.13971)?"
+            "How do the training dataset token budgets compare between Chinchilla and LLaMA?"
         ),
         expected_answer=(
             "Chinchilla studies compute-optimal token scaling balancing parameters and tokens, "
@@ -413,8 +511,8 @@ CURATED_SPECS: tuple[CuratedSpec, ...] = (
         arxiv_ids=("2205.14135", "1706.03762"),
         keywords=("speedup", "memory", "attention"),
         question=(
-            "Compare the runtime and memory efficiency gains of FlashAttention (2205.14135) "
-            "relative to standard Transformer attention (1706.03762)."
+            "Compare the runtime and memory efficiency gains of FlashAttention relative to "
+            "standard Transformer attention."
         ),
         expected_answer=(
             "FlashAttention computes exact attention with IO-aware tiling, reducing HBM reads "
@@ -427,8 +525,8 @@ CURATED_SPECS: tuple[CuratedSpec, ...] = (
         arxiv_ids=("2305.18290", "2203.02155"),
         keywords=("win rate", "reward", "ppo"),
         question=(
-            "Compare the alignment quality results of DPO (2305.18290) against PPO-based RLHF "
-            "baselines such as InstructGPT (2203.02155)."
+            "Compare the alignment quality results of DPO against PPO-based RLHF baselines "
+            "such as InstructGPT."
         ),
         expected_answer=(
             "DPO matches or exceeds PPO-based RLHF preference alignment metrics while "
@@ -441,8 +539,8 @@ CURATED_SPECS: tuple[CuratedSpec, ...] = (
         arxiv_ids=("2309.06180", "2205.14135"),
         keywords=("throughput", "memory", "kv"),
         question=(
-            "Compare what inference bottlenecks vLLM PagedAttention (2309.06180) and "
-            "FlashAttention (2205.14135) improve."
+            "Compare what inference bottlenecks vLLM PagedAttention and FlashAttention "
+            "improve."
         ),
         expected_answer=(
             "vLLM eliminates KV-cache fragmentation via virtual memory paging to raise "
@@ -455,8 +553,8 @@ CURATED_SPECS: tuple[CuratedSpec, ...] = (
         arxiv_ids=("2310.11511", "2005.11401"),
         keywords=("factuality", "citation", "retrieval"),
         question=(
-            "Compare how Self-RAG (2310.11511) evaluates grounding and generation quality "
-            "relative to standard RAG (2005.11401)."
+            "Compare how Self-RAG evaluates grounding and generation quality relative to "
+            "standard RAG."
         ),
         expected_answer=(
             "Self-RAG uses adaptive retrieval and reflection tokens to critique passage "
@@ -470,8 +568,8 @@ CURATED_SPECS: tuple[CuratedSpec, ...] = (
         arxiv_ids=("2005.11401", "2212.10496"),
         keywords=("retrieval", "document", "query"),
         question=(
-            "Why might combining HyDE hypothetical document embeddings (2212.10496) with RAG "
-            "(2005.11401) improve zero-shot dense retrieval?"
+            "Why might combining HyDE hypothetical document embeddings with RAG improve "
+            "zero-shot dense retrieval?"
         ),
         expected_answer=(
             "HyDE transforms a short query into a hypothetical document before embedding, "
@@ -484,8 +582,8 @@ CURATED_SPECS: tuple[CuratedSpec, ...] = (
         arxiv_ids=("2106.09685", "2305.14314"),
         keywords=("lora", "memory", "quantized"),
         question=(
-            "Explain how QLoRA (2305.14314) builds directly on LoRA (2106.09685) to reduce "
-            "GPU memory during fine-tuning."
+            "Explain how QLoRA builds directly on LoRA to reduce GPU memory during "
+            "fine-tuning."
         ),
         expected_answer=(
             "QLoRA retains LoRA's frozen base weights and trainable low-rank adapters while "
@@ -498,8 +596,8 @@ CURATED_SPECS: tuple[CuratedSpec, ...] = (
         arxiv_ids=("2201.11903", "2210.03629"),
         keywords=("reasoning", "action", "prompt"),
         question=(
-            "How do Chain-of-Thought prompting (2201.11903) and ReAct (2210.03629) complement "
-            "each other for multi-step reasoning tasks?"
+            "How do Chain-of-Thought prompting and ReAct complement each other for "
+            "multi-step reasoning tasks?"
         ),
         expected_answer=(
             "Chain-of-Thought provides internal step-by-step reasoning traces, while ReAct "
@@ -513,8 +611,8 @@ CURATED_SPECS: tuple[CuratedSpec, ...] = (
         arxiv_ids=("2312.10997", "2310.11511"),
         keywords=("retrieval", "reflection", "hallucination"),
         question=(
-            "Synthesize how Self-RAG (2310.11511) addresses the retrieval-generation "
-            "taxonomy challenges identified in the RAG survey (2312.10997)."
+            "Synthesize how Self-RAG addresses the retrieval-generation taxonomy challenges "
+            "identified in the RAG survey."
         ),
         expected_answer=(
             "Self-RAG exemplifies modular and adaptive RAG strategies highlighted in the "
@@ -527,8 +625,8 @@ CURATED_SPECS: tuple[CuratedSpec, ...] = (
         arxiv_ids=("1706.03762", "2205.14135"),
         keywords=("attention", "hbm", "io"),
         question=(
-            "Which quadratic bottleneck introduced by scaled dot-product attention in "
-            "1706.03762 does FlashAttention (2205.14135) optimize via IO-aware tiling?"
+            "Which quadratic bottleneck introduced by scaled dot-product attention does "
+            "FlashAttention optimize via IO-aware tiling?"
         ),
         expected_answer=(
             "FlashAttention targets the quadratic attention score matrix materialization and "
@@ -542,7 +640,7 @@ CURATED_SPECS: tuple[CuratedSpec, ...] = (
         keywords=("dpr", "faiss", "index"),
         question=(
             "Which dense retriever architecture from 2004.04906 serves as the non-parametric "
-            "retrieval index in RAG (2005.11401)?"
+            "retrieval index in Retrieval-Augmented Generation?"
         ),
         expected_answer=(
             "RAG uses the Dense Passage Retriever (DPR) dual-encoder from 2004.04906 paired "
@@ -555,8 +653,8 @@ CURATED_SPECS: tuple[CuratedSpec, ...] = (
         arxiv_ids=("2203.02155", "2305.18290"),
         keywords=("bradley-terry", "kl", "reward"),
         question=(
-            "How does the KL-constrained reward objective used in RLHF (2203.02155) map "
-            "algebraically to the binary cross-entropy loss in DPO (2305.18290)?"
+            "How does the KL-constrained reward objective used in RLHF map algebraically to "
+            "the binary cross-entropy loss in DPO?"
         ),
         expected_answer=(
             "Solving the KL-regularized RLHF objective yields a closed-form relation between "
@@ -570,12 +668,12 @@ CURATED_SPECS: tuple[CuratedSpec, ...] = (
         arxiv_ids=("2302.13971", "2305.14314"),
         keywords=("llama", "qlora", "fine-tuning"),
         question=(
-            "Which open-weight base model family introduced in 2302.13971 is fine-tuned with "
-            "4-bit NormalFloat quantization in QLoRA (2305.14314)?"
+            "Which open-weight base model family is fine-tuned with 4-bit NormalFloat "
+            "quantization in QLoRA?"
         ),
         expected_answer=(
             "QLoRA demonstrates 4-bit NormalFloat fine-tuning across open-weight base models "
-            "including the LLaMA model family introduced in 2302.13971."
+            "including the LLaMA model family."
         ),
     ),
     CuratedSpec(
@@ -584,8 +682,8 @@ CURATED_SPECS: tuple[CuratedSpec, ...] = (
         arxiv_ids=("1706.03762",),
         keywords=("sqrt", "softmax", "attention"),
         question=(
-            "Write the scaled dot-product attention equation from 'Attention Is All You "
-            "Need' (1706.03762) and explain the scaling factor."
+            "Write the scaled dot-product attention equation from 'Attention Is All You Need' "
+            "and explain the scaling factor."
         ),
         expected_answer=(
             "Attention(Q, K, V) = softmax(QK^T / sqrt(d_k)) V; dividing by sqrt(d_k) "
@@ -598,8 +696,8 @@ CURATED_SPECS: tuple[CuratedSpec, ...] = (
         arxiv_ids=("2006.11239",),
         keywords=("noise", "epsilon", "objective"),
         question=(
-            "What simplified variational training objective equation is used to predict "
-            "noise in DDPM (2006.11239)?"
+            "What simplified variational training objective equation is used to predict noise "
+            "in DDPM?"
         ),
         expected_answer=(
             "DDPM optimizes a simplified mean-squared error loss between added Gaussian "
@@ -613,7 +711,7 @@ CURATED_SPECS: tuple[CuratedSpec, ...] = (
         keywords=("compute", "parameter", "scaling"),
         question=(
             "What compute-optimal scaling relationship between model parameters and training "
-            "tokens is derived in Chinchilla (2203.15556)?"
+            "tokens is derived in Chinchilla?"
         ),
         expected_answer=(
             "Chinchilla finds that model size and the number of training tokens should scale "
@@ -641,7 +739,7 @@ CURATED_SPECS: tuple[CuratedSpec, ...] = (
         keywords=("limitation", "bias", "sample"),
         question=(
             "What key limitations or risks regarding generalization, bias, and sample "
-            "efficiency are discussed in GPT-3 (2005.14165)?"
+            "efficiency are discussed in GPT-3?"
         ),
         expected_answer=(
             "GPT-3 notes weaknesses in text synthesis coherence and certain reasoning tasks, "
@@ -656,7 +754,7 @@ CURATED_SPECS: tuple[CuratedSpec, ...] = (
         keywords=("limitation", "zero-shot", "failure"),
         question=(
             "What zero-shot classification and out-of-distribution limitations are noted for "
-            "CLIP (2103.00020)?"
+            "CLIP?"
         ),
         expected_answer=(
             "CLIP documents weaker performance on fine-grained or abstract tasks such as "
@@ -669,8 +767,7 @@ CURATED_SPECS: tuple[CuratedSpec, ...] = (
         arxiv_ids=("2307.09288",),
         keywords=("limitation", "safety", "hallucination"),
         question=(
-            "What safety, bias, and knowledge-cutoff limitations are reported in Llama 2 "
-            "(2307.09288)?"
+            "What safety, bias, and knowledge-cutoff limitations are reported in Llama 2?"
         ),
         expected_answer=(
             "Llama 2 reports residual risks of inaccurate or biased generations, sensitivity "
@@ -684,7 +781,7 @@ CURATED_SPECS: tuple[CuratedSpec, ...] = (
         keywords=("limitation", "loop", "error"),
         question=(
             "What failure modes and limitations of interleaved reasoning-acting trajectories "
-            "are described in ReAct (2210.03629)?"
+            "are described in ReAct?"
         ),
         expected_answer=(
             "ReAct observes repetitive action loops, uninformative retrieval responses, and "
@@ -815,9 +912,27 @@ def _collapse_excerpt(text: str, max_chars: int = 280) -> str:
     return f"{truncated}..." if truncated else f"{collapsed[:max_chars]}..."
 
 
+def _sanitize_query_fragment(value: str) -> str:
+    cleaned = _PASSAGE_ID_STRIP_PATTERN.sub(" ", value)
+    cleaned = _ARXIV_ID_STRIP_PATTERN.sub(" ", cleaned)
+    cleaned = _PAGE_REF_STRIP_PATTERN.sub(" ", cleaned)
+    return " ".join(cleaned.split())
+
+
+def _unique_keywords(keywords: tuple[str, ...]) -> list[str]:
+    return list(dict.fromkeys(kw.lower().strip() for kw in keywords if kw.strip()))
+
+
 def _keyword_score(chunk: IndexedChunkRecord, keywords: tuple[str, ...]) -> int:
     haystack = f"{chunk.section_title} {chunk.text}".lower()
-    return sum(1 for kw in keywords if kw.lower() in haystack)
+    matched = 0
+    for keyword in _unique_keywords(keywords):
+        if keyword[0].isalnum() and keyword[-1].isalnum():
+            if re.search(rf"\b{re.escape(keyword)}\b", haystack):
+                matched += 1
+        elif keyword in haystack:
+            matched += 1
+    return matched
 
 
 def _best_chunk_for_keywords(
@@ -828,6 +943,9 @@ def _best_chunk_for_keywords(
 ) -> IndexedChunkRecord | None:
     if not paper.chunks:
         return None
+    unique_kw = _unique_keywords(keywords)
+    if require_match and not unique_kw:
+        return None
     best_chunk = paper.chunks[0]
     best_score = _keyword_score(best_chunk, keywords)
     for chunk in paper.chunks[1:]:
@@ -835,7 +953,7 @@ def _best_chunk_for_keywords(
         if score > best_score:
             best_score = score
             best_chunk = chunk
-    if require_match and best_score == 0:
+    if require_match and best_score < min(2, len(unique_kw)):
         return None
     return best_chunk
 
@@ -851,13 +969,24 @@ def _rank_chunks(
 
 
 def _short_title(paper: IndexedPaperRecord) -> str:
-    title = " ".join(paper.title.split())
+    title = _sanitize_query_fragment(paper.title)
+    if not title:
+        return "the study"
     return title if len(title) <= 68 else f"{title[:65].rstrip()}..."
 
 
-def _section_anchor(chunk: IndexedChunkRecord) -> str:
-    section = " ".join(chunk.section_title.split()) or "Body"
-    return f"section '{section}' (page {chunk.page_number}, {chunk.passage_id})"
+def _extract_topic_phrase(chunk: IndexedChunkRecord, max_terms: int = 3) -> str:
+    sanitized = _sanitize_query_fragment(chunk.text).lower()
+    terms: list[str] = []
+    seen: set[str] = set()
+    for term in _ALPHA_TERM_PATTERN.findall(sanitized):
+        if term in _TOPIC_STOPWORDS or term in seen:
+            continue
+        seen.add(term)
+        terms.append(term)
+        if len(terms) == max_terms:
+            break
+    return " and ".join(terms) if len(terms) == 2 else ", ".join(terms) if terms else "core ideas"
 
 
 def _single_question_text(
@@ -867,44 +996,36 @@ def _single_question_text(
     variant: int,
 ) -> str:
     title = _short_title(paper)
-    anchor = _section_anchor(chunk)
+    topic = _extract_topic_phrase(chunk)
+    facet = _SINGLE_FACETS[variant % len(_SINGLE_FACETS)]
+    template_idx = (variant // len(_SINGLE_FACETS)) % 4
     templates: dict[EvalCategory, tuple[str, ...]] = {
         EvalCategory.SINGLE_PAPER_FACTUAL: (
-            f"In '{title}' ({paper.arxiv_id}), what key claim is stated in {anchor}?",
-            f"According to {anchor} of {paper.arxiv_id} ('{title}'), what factual detail "
-            "is reported?",
-            f"Summarize the primary technical fact presented in {anchor} of '{title}' "
-            f"({paper.arxiv_id}).",
+            f"In '{title}', what does the discussion of {topic} state about its {facet}?",
+            f"Regarding {topic}, what key {facet} is established in '{title}'?",
+            f"Summarize the {facet} reported for {topic} in '{title}'.",
+            f"Which factual claim about {topic} defines the {facet} in '{title}'?",
         ),
         EvalCategory.METHODOLOGY_EXTRACTION: (
-            f"What methodological step is described in {anchor} of '{title}' ({paper.arxiv_id})?",
-            f"From {anchor} of {paper.arxiv_id} ('{title}'), how is the proposed technique "
-            "implemented or trained?",
-            f"Extract the core procedure or design choice detailed in {anchor} of '{title}' "
-            f"({paper.arxiv_id}).",
+            f"How does '{title}' implement the {facet} related to {topic}?",
+            f"What methodology in '{title}' addresses {topic} and its {facet}?",
+            f"Explain the procedure in '{title}' linking {topic} to the {facet}.",
+            f"Describe the technical steps in '{title}' governing {topic} for its {facet}.",
         ),
         EvalCategory.TABLE_EQUATION: (
-            f"What quantitative finding, table detail, or formulation appears in {anchor} "
-            f"of '{title}' ({paper.arxiv_id})?",
-            f"Identify the numerical metric or equation element discussed in {anchor} of "
-            f"{paper.arxiv_id} ('{title}').",
-            f"What mathematical or tabular evidence is presented in {anchor} of '{title}' "
-            f"({paper.arxiv_id})?",
+            f"What quantitative result or formulation in '{title}' captures {topic} ({facet})?",
+            f"Which reported metric or equation in '{title}' describes {topic} and its {facet}?",
+            f"Identify the numerical or mathematical finding on {topic} ({facet}) in '{title}'.",
+            f"How do the reported numbers or formulas in '{title}' quantify {topic} ({facet})?",
         ),
         EvalCategory.RESEARCH_LIMITATION: (
-            f"What limitation, constraint, or open challenge is indicated in {anchor} of "
-            f"'{title}' ({paper.arxiv_id})?",
-            f"Based on {anchor} of {paper.arxiv_id} ('{title}'), what caveat or failure mode "
-            "should readers note?",
-            f"What potential weakness or scope boundary is noted in {anchor} of '{title}' "
-            f"({paper.arxiv_id})?",
+            f"What limitation concerning {topic} affects the {facet} in '{title}'?",
+            f"Which drawback or constraint around {topic} is noted for the {facet} in '{title}'?",
+            f"What caveat on {topic} bounds the {facet} discussed in '{title}'?",
+            f"Identify the open challenge regarding {topic} and its {facet} in '{title}'.",
         ),
     }
-    options = templates[category]
-    base = options[variant % len(options)]
-    if variant >= len(options):
-        return f"[Focus {variant + 1}] {base}"
-    return base
+    return templates[category][template_idx]
 
 
 def _multi_question_text(
@@ -915,54 +1036,64 @@ def _multi_question_text(
     chunk_b: IndexedChunkRecord,
     variant: int,
 ) -> str:
-    anchor_a = f"{paper_a.arxiv_id} {chunk_a.passage_id} (p.{chunk_a.page_number})"
-    anchor_b = f"{paper_b.arxiv_id} {chunk_b.passage_id} (p.{chunk_b.page_number})"
     title_a = _short_title(paper_a)
     title_b = _short_title(paper_b)
+    topic_a = _extract_topic_phrase(chunk_a, max_terms=2)
+    topic_b = _extract_topic_phrase(chunk_b, max_terms=2)
+    facet = _MULTI_FACETS[variant % len(_MULTI_FACETS)]
+    template_idx = (variant // len(_MULTI_FACETS)) % 4
     templates: dict[EvalCategory, tuple[str, ...]] = {
         EvalCategory.ARCHITECTURE_COMPARISON: (
-            f"Compare the architectural details in {anchor_a} ('{title_a}') and {anchor_b} "
-            f"('{title_b}').",
-            f"How do the structural design choices in {anchor_a} differ from {anchor_b}?",
-            f"Contrast the model components discussed across '{title_a}' ({anchor_a}) and "
-            f"'{title_b}' ({anchor_b}).",
+            f"Compare '{title_a}' ({topic_a}) and '{title_b}' ({topic_b}) in terms of {facet}.",
+            f"How do architectural choices for {topic_a} in '{title_a}' differ from {topic_b} "
+            f"in '{title_b}' regarding {facet}?",
+            f"Contrast the model structures behind {topic_a} ('{title_a}') and {topic_b} "
+            f"('{title_b}') with respect to {facet}.",
+            f"What structural differences emerge between '{title_a}' on {topic_a} and '{title_b}' "
+            f"on {topic_b} for {facet}?",
         ),
         EvalCategory.DATASET_COMPARISON: (
-            f"Compare the datasets or evaluation setup described in {anchor_a} ('{title_a}') "
-            f"and {anchor_b} ('{title_b}').",
-            f"What corpus or benchmark differences appear between {anchor_a} and {anchor_b}?",
-            f"Contrast the data sources or task benchmarks referenced in '{title_a}' "
-            f"({anchor_a}) versus '{title_b}' ({anchor_b}).",
+            f"Compare the evaluation setup for {topic_a} in '{title_a}' against {topic_b} in "
+            f"'{title_b}' focusing on {facet}.",
+            f"How do the datasets and protocols covering {topic_a} ('{title_a}') and {topic_b} "
+            f"('{title_b}') diverge on {facet}?",
+            f"Contrast the corpus choices for {topic_a} in '{title_a}' with {topic_b} in "
+            f"'{title_b}' concerning {facet}.",
+            f"Which benchmark distinctions separate '{title_a}' ({topic_a}) from '{title_b}' "
+            f"({topic_b}) regarding {facet}?",
         ),
         EvalCategory.RESULT_COMPARISON: (
-            f"Compare the empirical outcomes reported in {anchor_a} ('{title_a}') and "
-            f"{anchor_b} ('{title_b}').",
-            f"How do the reported results or efficiency trade-offs in {anchor_a} compare "
-            f"with {anchor_b}?",
-            f"Contrast the evaluation findings documented in '{title_a}' ({anchor_a}) and "
-            f"'{title_b}' ({anchor_b}).",
+            f"Compare empirical findings on {topic_a} in '{title_a}' with {topic_b} in "
+            f"'{title_b}' regarding {facet}.",
+            f"How do outcomes reported for {topic_a} ('{title_a}') and {topic_b} ('{title_b}') "
+            f"differ on {facet}?",
+            f"Contrast reported effectiveness around {topic_a} in '{title_a}' versus {topic_b} "
+            f"in '{title_b}' for {facet}.",
+            f"Which performance trade-offs distinguish '{title_a}' ({topic_a}) from '{title_b}' "
+            f"({topic_b}) on {facet}?",
         ),
         EvalCategory.MULTI_PAPER_REASONING: (
-            f"Synthesize the joint technical implications of {anchor_a} ('{title_a}') and "
-            f"{anchor_b} ('{title_b}').",
-            f"How might insights from {anchor_a} and {anchor_b} be combined to improve a "
-            "modern NLP pipeline?",
-            f"What complementary lesson connects '{title_a}' ({anchor_a}) with '{title_b}' "
-            f"({anchor_b})?",
+            f"Synthesize insights from '{title_a}' ({topic_a}) and '{title_b}' ({topic_b}) to "
+            f"analyze {facet}.",
+            f"How can ideas around {topic_a} in '{title_a}' and {topic_b} in '{title_b}' be "
+            f"combined to improve {facet}?",
+            f"What joint implication connects {topic_a} ('{title_a}') with {topic_b} "
+            f"('{title_b}') regarding {facet}?",
+            f"Explain how pairing '{title_a}' ({topic_a}) and '{title_b}' ({topic_b}) affects "
+            f"{facet}.",
         ),
         EvalCategory.MULTI_HOP: (
-            f"Connecting evidence from {anchor_a} ('{title_a}') to {anchor_b} ('{title_b}'), "
-            "how does the second passage relate to the first?",
-            f"Trace the technical link starting at {anchor_a} and continuing to {anchor_b}.",
-            f"Using both '{title_a}' ({anchor_a}) and '{title_b}' ({anchor_b}), answer how "
-            "these two concepts depend on each other.",
+            f"Connecting {topic_a} in '{title_a}' to {topic_b} in '{title_b}', how does one "
+            f"inform the other on {facet}?",
+            f"Trace how concepts of {topic_a} from '{title_a}' relate to {topic_b} in "
+            f"'{title_b}' for {facet}.",
+            f"Using evidence on {topic_a} ('{title_a}') and {topic_b} ('{title_b}'), explain "
+            f"their dependency in terms of {facet}.",
+            f"How does the mechanism for {topic_a} in '{title_a}' bridge into {topic_b} in "
+            f"'{title_b}' when evaluating {facet}?",
         ),
     }
-    options = templates[category]
-    base = options[variant % len(options)]
-    if variant >= len(options):
-        return f"[Comparison {variant + 1}] {base}"
-    return base
+    return templates[category][template_idx]
 
 
 def _pick_split(
@@ -1291,10 +1422,23 @@ async def build_and_save_dataset(
     session: AsyncSession,
     version: str = "v1",
     output_dir: Path | str = Path("data/eval"),
+    *,
+    overwrite: bool = False,
 ) -> Path:
+    loader = EvalDatasetLoader(output_dir)
+    version_dir = loader._version_dir(version)
+    existing_files = [
+        version_dir / name
+        for name in ("dev.jsonl", "test.jsonl", "manifest.json")
+        if (version_dir / name).exists()
+    ]
+    if existing_files and not overwrite:
+        raise FileExistsError(
+            f"Dataset version {version!r} already exists at {version_dir}; "
+            "pass --overwrite to replace it"
+        )
     records = await load_indexed_papers(session)
     dev_samples, test_samples, metadata = build_dataset_from_records(records, version=version)
-    loader = EvalDatasetLoader(output_dir)
     return loader.save_dataset(version, dev_samples, test_samples, metadata=metadata)
 
 
@@ -1329,6 +1473,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Root directory holding versioned evaluation datasets",
     )
     parser.add_argument(
+        "--overwrite",
+        action="store_true",
+        help="Replace an existing dataset version directory instead of refusing",
+    )
+    parser.add_argument(
         "--promote-ids",
         nargs="*",
         default=None,
@@ -1343,7 +1492,7 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-async def _build_async(version: str, output_dir: Path) -> dict[str, Any]:
+async def _build_async(version: str, output_dir: Path, *, overwrite: bool) -> dict[str, Any]:
     settings = get_settings()
     db_manager = DatabaseManager(settings.database_url)
     try:
@@ -1352,6 +1501,7 @@ async def _build_async(version: str, output_dir: Path) -> dict[str, Any]:
                 session=session,
                 version=version,
                 output_dir=output_dir,
+                overwrite=overwrite,
             )
     finally:
         await db_manager.close()
@@ -1390,7 +1540,7 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 0
 
-    summary = asyncio.run(_build_async(args.version, output_dir))
+    summary = asyncio.run(_build_async(args.version, output_dir, overwrite=args.overwrite))
     print(json.dumps(summary, indent=2, sort_keys=True))
     return 0
 

@@ -1,12 +1,19 @@
 import json
 import math
+import re
 from pathlib import Path
 
 import pymupdf
 import pytest
 from scripts.build_eval_dataset import (
     CATEGORY_TARGETS,
+    CURATED_SPECS,
+    IndexedChunkRecord,
+    IndexedPaperRecord,
+    _best_chunk_for_keywords,
+    _keyword_score,
     build_and_save_dataset,
+    build_dataset_from_records,
 )
 from scripts.build_eval_dataset import main as build_eval_main
 from scripts.ingest_corpus import (
@@ -210,6 +217,8 @@ def test_eval_dataset_loader_strict_validation(tmp_path: Path) -> None:
         {**valid_payload, "relevant_paper_ids": []},
         {**valid_payload, "relevant_passage_ids": []},
         {**valid_payload, "relevant_pages": [0]},
+        {**valid_payload, "relevant_pages": [True]},
+        {**valid_payload, "relevant_pages": [False]},
         {**valid_payload, "split": "test"},
         {**valid_payload, "dataset_version": "v2"},
     ]
@@ -561,3 +570,126 @@ async def test_build_eval_dataset_generates_240_disjoint_samples(
     promoted_dev, promoted_test = loader.load_all("v1")
     promoted_map = {item.sample_id: item for item in promoted_dev + promoted_test}
     assert promoted_map[candidate].label_status == LabelStatus.HUMAN_VERIFIED
+
+    with pytest.raises(FileExistsError):
+        await build_and_save_dataset(db_session, version="v1", output_dir=tmp_path)
+
+    reloaded_dev, reloaded_test = loader.load_all("v1")
+    reloaded_map = {item.sample_id: item for item in reloaded_dev + reloaded_test}
+    assert reloaded_map[candidate].label_status == LabelStatus.HUMAN_VERIFIED
+
+    await build_and_save_dataset(db_session, version="v1", output_dir=tmp_path, overwrite=True)
+
+    arxiv_id_pattern = re.compile(r"\b\d{4}\.\d{4,5}\b")
+    page_ref_pattern = re.compile(r"\b(?:page\s+\d+|p\.\s*\d+)\b", re.IGNORECASE)
+    raw_sections = {section for _, _, _, defs in paper_specs for section, _, _ in defs}
+
+    generated_grounded = [
+        sample
+        for sample in all_samples
+        if sample.label_status == LabelStatus.UNVERIFIED_GENERATED
+        and sample.category not in {EvalCategory.UNANSWERABLE, EvalCategory.AMBIGUOUS}
+    ]
+    assert generated_grounded
+    for sample in generated_grounded:
+        assert not arxiv_id_pattern.search(sample.question), sample.question
+        assert not page_ref_pattern.search(sample.question), sample.question
+        for passage_id in valid_passage_ids:
+            assert passage_id not in sample.question, sample.question
+        for section in raw_sections:
+            assert f"'{section}'" not in sample.question, sample.question
+            assert section.lower() not in sample.question.lower(), sample.question
+
+    all_grounded = [
+        sample
+        for sample in all_samples
+        if sample.category not in {EvalCategory.UNANSWERABLE, EvalCategory.AMBIGUOUS}
+    ]
+    explicit_id_count = sum(
+        1 for sample in all_grounded if arxiv_id_pattern.search(sample.question)
+    )
+    assert explicit_id_count / len(all_grounded) <= 0.15
+
+    curated_grounded = [
+        spec
+        for spec in CURATED_SPECS
+        if spec.category not in {EvalCategory.UNANSWERABLE, EvalCategory.AMBIGUOUS}
+    ]
+    curated_explicit_ids = sum(
+        1 for spec in curated_grounded if arxiv_id_pattern.search(spec.question)
+    )
+    assert curated_explicit_ids / len(curated_grounded) <= 0.15
+
+
+def test_keyword_matching_uses_word_boundaries_and_requires_multiple_keywords() -> None:
+    generic_chunk = IndexedChunkRecord(
+        passage_id="1706.03762:p1:c0",
+        chunk_index=0,
+        page_number=1,
+        section_title="Overview",
+        text="The transformer introduces an optimization method.",
+    )
+    assert _keyword_score(generic_chunk, ("io",)) == 0
+    assert _keyword_score(generic_chunk, ("attention", "transformer", "recurrence")) == 1
+
+    transformer_paper = IndexedPaperRecord(
+        arxiv_id="1706.03762",
+        title="Attention Is All You Need",
+        abstract="Sequence transduction model.",
+        chunks=(generic_chunk,),
+    )
+    other_paper = IndexedPaperRecord(
+        arxiv_id="1810.04805",
+        title="BERT",
+        abstract="Bidirectional encoder model.",
+        chunks=(
+            IndexedChunkRecord(
+                passage_id="1810.04805:p1:c0",
+                chunk_index=0,
+                page_number=1,
+                section_title="Overview",
+                text="A generic encoder baseline for text tasks.",
+            ),
+        ),
+    )
+
+    assert (
+        _best_chunk_for_keywords(
+            transformer_paper,
+            ("attention", "transformer", "recurrence"),
+            require_match=True,
+        )
+        is None
+    )
+
+    dev_samples, test_samples, _ = build_dataset_from_records([transformer_paper, other_paper])
+    curated_grounded_matches = [
+        sample
+        for sample in dev_samples + test_samples
+        if sample.label_status == LabelStatus.CURATED_VERIFIED
+        and sample.category not in {EvalCategory.UNANSWERABLE, EvalCategory.AMBIGUOUS}
+    ]
+    assert curated_grounded_matches == []
+
+    grounded_chunk = IndexedChunkRecord(
+        passage_id="1706.03762:p1:c0",
+        chunk_index=0,
+        page_number=1,
+        section_title="Overview",
+        text="The transformer relies on self-attention without IO bottlenecks.",
+    )
+    assert _keyword_score(grounded_chunk, ("io",)) == 1
+    assert _keyword_score(grounded_chunk, ("attention", "transformer", "recurrence")) == 2
+    assert (
+        _best_chunk_for_keywords(
+            IndexedPaperRecord(
+                arxiv_id="1706.03762",
+                title="Attention Is All You Need",
+                abstract="Sequence transduction model.",
+                chunks=(grounded_chunk,),
+            ),
+            ("attention", "transformer", "recurrence"),
+            require_match=True,
+        )
+        == grounded_chunk
+    )

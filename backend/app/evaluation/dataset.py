@@ -70,6 +70,15 @@ class EvalSample(BaseModel):
             cleaned.append(stripped)
         return cleaned
 
+    @field_validator("relevant_pages", mode="before")
+    @classmethod
+    def validate_pages_not_bool(cls, values: Any) -> Any:
+        if isinstance(values, list):
+            for page in values:
+                if isinstance(page, bool):
+                    raise ValueError("relevant_pages entries must be integers, not booleans")
+        return values
+
     @field_validator("relevant_pages")
     @classmethod
     def validate_pages(cls, values: list[int]) -> list[int]:
