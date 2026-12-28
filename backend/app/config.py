@@ -1,6 +1,6 @@
 import json
 from functools import lru_cache
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -34,6 +34,9 @@ class Settings(BaseSettings):
     chunk_size: int = Field(default=512, gt=0)
     chunk_overlap: int = Field(default=64, ge=0)
     rate_limit_rpm: int = Field(default=60, gt=0)
+    request_timeout_s: float = Field(default=60.0, gt=0.0)
+    otel_exporter: Literal["none", "console"] = "none"
+    otel_service_name: str = "solomon-api"
     pricing_json: str = DEFAULT_PRICING_JSON
 
     @field_validator("hf_token", mode="before")

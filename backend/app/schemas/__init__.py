@@ -18,6 +18,13 @@ from app.schemas.retrieval import (
     RetrieveRequest,
     RetrieveResponse,
 )
+from app.schemas.telemetry import (
+    CostSummary,
+    LatencyPercentiles,
+    ModeTelemetrySummary,
+    TelemetrySummary,
+    TokenTotals,
+)
 
 __all__ = [
     "ArxivIngestRequest",
@@ -25,7 +32,10 @@ __all__ = [
     "CitationSchema",
     "CitationVerificationReportSchema",
     "ClaimVerificationSchema",
+    "CostSummary",
     "IngestionJobResponse",
+    "LatencyPercentiles",
+    "ModeTelemetrySummary",
     "PaperDetail",
     "PaperListResponse",
     "PaperSummary",
@@ -34,4 +44,6 @@ __all__ = [
     "RetrieveRequest",
     "RetrieveResponse",
     "RetrievedChunkResponse",
+    "TelemetrySummary",
+    "TokenTotals",
 ]

@@ -49,13 +49,13 @@ Consolidated from [README.md](file:///home/casp1an/Code/Solomon/README.md) and t
 - [x] Metrics: `citation_precision`, `citation_coverage`, `citation_recall`, `unsupported_claim_rate`, `abstention_accuracy`, `multi_hop_accuracy`
 
 ## M6 — Observability, Latency Percentiles, Cost Tracking & API Hardening (Task 6)
-- [ ] OpenTelemetry FastAPI instrumentation and manual per-stage spans
-- [ ] Prometheus `/metrics` with strictly low-cardinality labels (no query text/user/paper IDs)
-- [ ] Independent P50/P95/P99 latency calculations (never summed from component percentiles), cold vs warm, TTFT vs end-to-end
-- [ ] System metrics: RPS, concurrency, errors, timeouts, cache hit rate, CPU/memory (`psutil`), DB query latency
-- [ ] Provider-configured cost tracking (cost/query, cost/1k queries, input/output/embedding tokens)
-- [ ] Structured JSON logging, rate limiting, `/api/v1/health`, and DB-checked `/api/v1/ready`
-- [ ] Provisioned Prometheus config and Grafana dashboard JSON
+- [x] OpenTelemetry FastAPI instrumentation and manual per-stage spans
+- [x] Prometheus `/metrics` with strictly low-cardinality labels (no query text/user/paper IDs)
+- [x] Independent P50/P95/P99 latency calculations (never summed from component percentiles), cold vs warm, TTFT vs end-to-end
+- [x] System metrics: RPS, concurrency, errors, timeouts, cache hit rate, CPU/memory (`psutil`), DB query latency
+- [x] Provider-configured cost tracking (cost/query, cost/1k queries, input/output/embedding tokens)
+- [x] Structured JSON logging, rate limiting, `/api/v1/health`, and DB-checked `/api/v1/ready`
+- [x] Provisioned Prometheus config and Grafana dashboard JSON
 
 ## M7 — Evaluation Framework & Versioned Dataset (Task 7)
 - [ ] Mathematically verified `Precision@K`, `Recall@K`, `HitRate@K`, `MRR@K`, `nDCG@K`, `MAP@K` for `K in [5, 10, 20, 50]`

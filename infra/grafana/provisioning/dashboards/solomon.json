@@ -1,0 +1,200 @@
+{
+  "uid": "solomon-observability",
+  "title": "Solomon RAG Observability",
+  "tags": ["solomon", "rag", "prometheus"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "15s",
+  "panels": [
+    {
+      "id": 1,
+      "title": "Request Rate (RPS)",
+      "type": "timeseries",
+      "gridPos": {"h": 8, "w": 8, "x": 0, "y": 0},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [
+        {
+          "expr": "sum(rate(solomon_requests_total[5m])) by (endpoint)",
+          "legendFormat": "{{endpoint}}",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "title": "Error & Timeout Rate",
+      "type": "timeseries",
+      "gridPos": {"h": 8, "w": 8, "x": 8, "y": 0},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [
+        {
+          "expr": "sum(rate(solomon_errors_total[5m])) by (error_type)",
+          "legendFormat": "err {{error_type}}",
+          "refId": "A"
+        },
+        {
+          "expr": "sum(rate(solomon_timeouts_total[5m]))",
+          "legendFormat": "timeouts",
+          "refId": "B"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "title": "Active Requests",
+      "type": "stat",
+      "gridPos": {"h": 8, "w": 8, "x": 16, "y": 0},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [
+        {
+          "expr": "solomon_active_requests",
+          "legendFormat": "active",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "title": "Independent End-to-End Latency Percentiles (ms)",
+      "type": "timeseries",
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 8},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.50, sum(rate(solomon_end_to_end_latency_ms_bucket[5m])) by (le, cold_start))",
+          "legendFormat": "p50 cold={{cold_start}}",
+          "refId": "A"
+        },
+        {
+          "expr": "histogram_quantile(0.95, sum(rate(solomon_end_to_end_latency_ms_bucket[5m])) by (le, cold_start))",
+          "legendFormat": "p95 cold={{cold_start}}",
+          "refId": "B"
+        },
+        {
+          "expr": "histogram_quantile(0.99, sum(rate(solomon_end_to_end_latency_ms_bucket[5m])) by (le, cold_start))",
+          "legendFormat": "p99 cold={{cold_start}}",
+          "refId": "C"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "title": "TTFT Percentiles (ms)",
+      "type": "timeseries",
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 8},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.50, sum(rate(solomon_ttft_ms_bucket[5m])) by (le, retrieval_mode))",
+          "legendFormat": "p50 {{retrieval_mode}}",
+          "refId": "A"
+        },
+        {
+          "expr": "histogram_quantile(0.95, sum(rate(solomon_ttft_ms_bucket[5m])) by (le, retrieval_mode))",
+          "legendFormat": "p95 {{retrieval_mode}}",
+          "refId": "B"
+        },
+        {
+          "expr": "histogram_quantile(0.99, sum(rate(solomon_ttft_ms_bucket[5m])) by (le, retrieval_mode))",
+          "legendFormat": "p99 {{retrieval_mode}}",
+          "refId": "C"
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "title": "Pipeline Stage Latency P95 (ms)",
+      "type": "timeseries",
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 16},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.95, sum(rate(solomon_stage_latency_ms_bucket[5m])) by (le, stage))",
+          "legendFormat": "{{stage}}",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "title": "Cache Hit Rate",
+      "type": "timeseries",
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 16},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [
+        {
+          "expr": "sum(rate(solomon_cache_requests_total{cache_hit=\"true\"}[5m])) by (retrieval_mode) / clamp_min(sum(rate(solomon_cache_requests_total[5m])) by (retrieval_mode), 1e-9)",
+          "legendFormat": "{{retrieval_mode}}",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 8,
+      "title": "DB Query Latency P95 (ms)",
+      "type": "timeseries",
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 24},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.95, sum(rate(solomon_db_query_duration_ms_bucket[5m])) by (le, operation))",
+          "legendFormat": "{{operation}}",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 9,
+      "title": "Process CPU & Memory",
+      "type": "timeseries",
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 24},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [
+        {
+          "expr": "solomon_process_cpu_percent",
+          "legendFormat": "cpu %",
+          "refId": "A"
+        },
+        {
+          "expr": "solomon_system_memory_percent",
+          "legendFormat": "system mem %",
+          "refId": "B"
+        },
+        {
+          "expr": "solomon_process_memory_rss_bytes / 1048576",
+          "legendFormat": "rss MiB",
+          "refId": "C"
+        }
+      ]
+    },
+    {
+      "id": 10,
+      "title": "Token Throughput",
+      "type": "timeseries",
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 32},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [
+        {
+          "expr": "sum(rate(solomon_tokens_total[5m])) by (token_type)",
+          "legendFormat": "{{token_type}}",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 11,
+      "title": "Estimated Cost (USD)",
+      "type": "timeseries",
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 32},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [
+        {
+          "expr": "sum(rate(solomon_estimated_cost_usd_total[5m])) by (cost_type) * 3600",
+          "legendFormat": "{{cost_type}} / hr",
+          "refId": "A"
+        }
+      ]
+    }
+  ]
+}

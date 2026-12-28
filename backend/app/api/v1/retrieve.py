@@ -1,8 +1,10 @@
+import time
 from typing import Annotated
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 
 from app.api.v1.papers import SessionDep
+from app.observability.telemetry import get_telemetry_context
 from app.retrieval.orchestrator import RetrievalOrchestrator
 from app.schemas.retrieval import RetrievedChunkResponse, RetrieveRequest, RetrieveResponse
 
@@ -18,11 +20,43 @@ OrchestratorDep = Annotated[RetrievalOrchestrator, Depends(get_retrieval_orchest
 
 @router.post("/", response_model=RetrieveResponse)
 async def retrieve_chunks(
+    request: Request,
     payload: RetrieveRequest,
     orchestrator: OrchestratorDep,
 ) -> RetrieveResponse:
     config = payload.to_retrieval_config()
-    result = await orchestrator.retrieve(payload.query, config)
+    telemetry = get_telemetry_context(request)
+    start = time.perf_counter()
+    try:
+        result = await orchestrator.retrieve(payload.query, config)
+    except Exception as exc:
+        if telemetry is not None:
+            await telemetry.record_event(
+                request,
+                endpoint="/api/v1/retrieve",
+                retrieval_mode=config.mode.value,
+                status_code=500,
+                end_to_end_ms=(time.perf_counter() - start) * 1000.0,
+                stage_latencies_ms={},
+                cache_hit=False,
+                includes_llm=False,
+                error_type=type(exc).__name__,
+            )
+        raise
+
+    if telemetry is not None:
+        await telemetry.record_event(
+            request,
+            endpoint="/api/v1/retrieve",
+            retrieval_mode=config.mode.value,
+            status_code=200,
+            end_to_end_ms=(time.perf_counter() - start) * 1000.0,
+            stage_latencies_ms=result.stage_latencies_ms,
+            cache_hit=result.cache_hit,
+            includes_llm=False,
+            rewritten_query=result.rewritten_query,
+        )
+
     return RetrieveResponse(
         query=payload.query,
         mode=config.mode,
