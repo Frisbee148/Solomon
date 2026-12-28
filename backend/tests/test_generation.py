@@ -672,7 +672,10 @@ async def test_prompts_and_service_grounding_citations_and_stage_latencies() -> 
     assert [c.marker for c in answer.citations] == ["[C1]", "[C2]"]
     assert answer.citations[0].arxiv_id == "1706.03762"
     assert answer.citations[1].passage_id == "2005.11401:p2:c1"
-    assert answer.verification is None
+    assert answer.verification is not None
+    assert answer.verification.abstained is False
+    assert answer.verification.claims[0].invalid_markers == ["[C99]"]
+    assert [c.marker for c in answer.verification.citations] == ["[C1]", "[C2]"]
     assert tuple(answer.stage_latencies_ms.keys()) == GENERATION_STAGE_LATENCY_KEYS
     assert answer.stage_latencies_ms["llm_ttft"] is None
     assert answer.stage_latencies_ms["llm_generation"] == 45.0

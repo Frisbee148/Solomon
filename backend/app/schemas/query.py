@@ -24,6 +24,24 @@ class CitationSchema(BaseModel):
     excerpt: str
 
 
+class ClaimVerificationSchema(BaseModel):
+    claim_text: str
+    cited_markers: list[str]
+    supported: bool
+    entailment_score: float | None = None
+    invalid_markers: list[str]
+
+
+class CitationVerificationReportSchema(BaseModel):
+    claims: list[ClaimVerificationSchema]
+    citations: list[CitationSchema]
+    citation_precision: float | None = None
+    citation_coverage: float | None = None
+    citation_recall: float | None = None
+    unsupported_claim_rate: float | None = None
+    abstained: bool
+
+
 class QueryResponse(BaseModel):
     query: str
     mode: RetrievalMode
@@ -38,4 +56,4 @@ class QueryResponse(BaseModel):
     cache_hit: bool
     applied_filters: dict[str, Any]
     rewritten_query: str
-    verification: dict[str, Any] | None = None
+    verification: CitationVerificationReportSchema | None = None

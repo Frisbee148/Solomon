@@ -6,7 +6,13 @@ from app.schemas.papers import (
     PaperListResponse,
     PaperSummary,
 )
-from app.schemas.query import CitationSchema, QueryRequest, QueryResponse
+from app.schemas.query import (
+    CitationSchema,
+    CitationVerificationReportSchema,
+    ClaimVerificationSchema,
+    QueryRequest,
+    QueryResponse,
+)
 from app.schemas.retrieval import (
     RetrievedChunkResponse,
     RetrieveRequest,
@@ -17,6 +23,8 @@ __all__ = [
     "ArxivIngestRequest",
     "ChunkSummary",
     "CitationSchema",
+    "CitationVerificationReportSchema",
+    "ClaimVerificationSchema",
     "IngestionJobResponse",
     "PaperDetail",
     "PaperListResponse",

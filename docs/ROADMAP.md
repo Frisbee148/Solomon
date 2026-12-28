@@ -43,10 +43,10 @@ Consolidated from [README.md](file:///home/casp1an/Code/Solomon/README.md) and t
 - [x] `/api/v1/query` endpoint
 
 ## M5 — Claim-Level Citation Verification & Research Quality Metrics (Task 5)
-- [ ] Atomic factual claim decomposition and inline citation extraction
-- [ ] Entailment scoring classifying supported vs unsupported claims (handling out-of-range markers like `[C99]`)
-- [ ] Preserved citation metadata: paper ID, title, page number, section, and passage span
-- [ ] Metrics: `citation_precision`, `citation_coverage`, `citation_recall`, `unsupported_claim_rate`, `abstention_accuracy`, `multi_hop_accuracy`
+- [x] Atomic factual claim decomposition and inline citation extraction
+- [x] Entailment scoring classifying supported vs unsupported claims (handling out-of-range markers like `[C99]`)
+- [x] Preserved citation metadata: paper ID, title, page number, section, and passage span
+- [x] Metrics: `citation_precision`, `citation_coverage`, `citation_recall`, `unsupported_claim_rate`, `abstention_accuracy`, `multi_hop_accuracy`
 
 ## M6 — Observability, Latency Percentiles, Cost Tracking & API Hardening (Task 6)
 - [ ] OpenTelemetry FastAPI instrumentation and manual per-stage spans

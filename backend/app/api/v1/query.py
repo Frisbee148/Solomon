@@ -8,13 +8,21 @@ from fastapi.responses import StreamingResponse
 
 from app.api.v1.papers import SessionDep
 from app.generation.circuit_breaker import CircuitBreakerOpenError
+from app.generation.citation_verifier import CitationVerificationReport
 from app.generation.llm_client import (
     LLMConfigurationError,
     LLMProviderError,
     LLMTimeoutError,
 )
+from app.generation.prompts import CitationRecord
 from app.generation.service import RAGAnswer, RAGGenerationService, RAGStreamEvent
-from app.schemas.query import CitationSchema, QueryRequest, QueryResponse
+from app.schemas.query import (
+    CitationSchema,
+    CitationVerificationReportSchema,
+    ClaimVerificationSchema,
+    QueryRequest,
+    QueryResponse,
+)
 
 router = APIRouter(prefix="/api/v1/query", tags=["query"])
 
@@ -26,24 +34,50 @@ def get_rag_generation_service(session: SessionDep) -> RAGGenerationService:
 GenerationServiceDep = Annotated[RAGGenerationService, Depends(get_rag_generation_service)]
 
 
+def _serialize_citation(citation: CitationRecord) -> CitationSchema:
+    return CitationSchema(
+        marker=citation.marker,
+        paper_id=citation.paper_id,
+        arxiv_id=citation.arxiv_id,
+        title=citation.title,
+        page_number=citation.page_number,
+        section_title=citation.section_title,
+        passage_id=citation.passage_id,
+        excerpt=citation.excerpt,
+    )
+
+
+def _serialize_verification(
+    report: CitationVerificationReport | None,
+) -> CitationVerificationReportSchema | None:
+    if report is None:
+        return None
+    return CitationVerificationReportSchema(
+        claims=[
+            ClaimVerificationSchema(
+                claim_text=claim.claim_text,
+                cited_markers=list(claim.cited_markers),
+                supported=claim.supported,
+                entailment_score=claim.entailment_score,
+                invalid_markers=list(claim.invalid_markers),
+            )
+            for claim in report.claims
+        ],
+        citations=[_serialize_citation(citation) for citation in report.citations],
+        citation_precision=report.citation_precision,
+        citation_coverage=report.citation_coverage,
+        citation_recall=report.citation_recall,
+        unsupported_claim_rate=report.unsupported_claim_rate,
+        abstained=report.abstained,
+    )
+
+
 def _serialize_answer(result: RAGAnswer) -> QueryResponse:
     return QueryResponse(
         query=result.query,
         mode=result.mode,
         answer=result.answer,
-        citations=[
-            CitationSchema(
-                marker=citation.marker,
-                paper_id=citation.paper_id,
-                arxiv_id=citation.arxiv_id,
-                title=citation.title,
-                page_number=citation.page_number,
-                section_title=citation.section_title,
-                passage_id=citation.passage_id,
-                excerpt=citation.excerpt,
-            )
-            for citation in result.citations
-        ],
+        citations=[_serialize_citation(citation) for citation in result.citations],
         abstained=result.abstained,
         stage_latencies_ms=result.stage_latencies_ms,
         input_tokens=result.input_tokens,
@@ -53,7 +87,7 @@ def _serialize_answer(result: RAGAnswer) -> QueryResponse:
         cache_hit=result.cache_hit,
         applied_filters=result.applied_filters,
         rewritten_query=result.rewritten_query,
-        verification=result.verification,
+        verification=_serialize_verification(result.verification),
     )
 
 

@@ -3,6 +3,14 @@ from app.generation.circuit_breaker import (
     CircuitBreakerOpenError,
     CircuitState,
 )
+from app.generation.citation_verifier import (
+    CitationVerificationReport,
+    ClaimVerification,
+    ClaimVerifier,
+    score_abstention_accuracy,
+    score_multi_hop_accuracy,
+    split_into_claims,
+)
 from app.generation.llm_client import (
     LLMClientProtocol,
     LLMConfigurationError,
@@ -23,6 +31,7 @@ from app.generation.prompts import (
     format_citation_marker,
     format_context_block,
     is_abstention_text,
+    strip_citation_markers,
 )
 from app.generation.service import (
     GENERATION_STAGE_LATENCY_KEYS,
@@ -40,6 +49,9 @@ __all__ = [
     "CircuitBreakerOpenError",
     "CircuitState",
     "CitationRecord",
+    "CitationVerificationReport",
+    "ClaimVerification",
+    "ClaimVerifier",
     "LLMClientProtocol",
     "LLMConfigurationError",
     "LLMError",
@@ -58,4 +70,8 @@ __all__ = [
     "format_citation_marker",
     "format_context_block",
     "is_abstention_text",
+    "score_abstention_accuracy",
+    "score_multi_hop_accuracy",
+    "split_into_claims",
+    "strip_citation_markers",
 ]

@@ -88,7 +88,7 @@ Git-backed chronological record of architectural milestones, changes, rationale,
 - **Why:** Provide a resilient, non-blocking, provider-agnostic generation layer decoupled from `RetrievalOrchestrator` and ready for Task 5's `ClaimVerifier` and Task 6's observability/cost tracking.
 - **Verification:** TDD RED (`ModuleNotFoundError: No module named 'app.api.v1.query'`) -> GREEN (`uv run pytest backend/tests -v`: 45 passed, 0 warnings), `uv run ruff check backend/`, and AST/tokenize zero-comment scan.
 
-## Task 4 Fix Round 1 — Half-Open Probe Release on 4xx, Deterministic Stream Closing & Error Secret Redaction
+## `d7f471c` — Task 4 Fix Round 1 — Half-Open Probe Release on 4xx, Deterministic Stream Closing & Error Secret Redaction
 - **What:**
   - `backend/app/generation/llm_client.py`: removed `settled = True` on non-retryable `4xx` branches in both `_complete_endpoint` and `_stream_endpoint` so `finally:` calls `endpoint.breaker.release_probe()` without counting client errors as upstream outages (fixing permanent `HALF_OPEN` deadlock); updated `_truncate_error_body` to redact `endpoint.api_key.strip()` as `[REDACTED]` before compacting/truncating across all 4 error-body call sites.
   - `backend/app/generation/service.py`: wrapped `self._llm_client.stream(...)` in `async with contextlib.aclosing(...) as llm_stream:` in both `answer(..., stream=True)` and `stream_answer()` for deterministic inner generator cleanup.
@@ -97,3 +97,14 @@ Git-backed chronological record of architectural milestones, changes, rationale,
   - Stamped `d6f3ed0` on the Task 4 heading above.
 - **Why:** Eliminate permanent `HALF_OPEN` breaker deadlock on 4xx probes, prevent leaked async LLM streams on disconnect or pre-stream exceptions, and prevent bearer-token leakage in upstream HTTP/SSE error messages.
 - **Verification:** TDD RED (3 new tests failed: `CircuitBreakerOpenError`, `closed` remained `False`, raw token leaked) -> GREEN (`uv run pytest backend/tests -v`: 48 passed in 3.67s, 0 warnings), `uv run ruff check backend/` (`All checks passed!`), and zero-comment scan (`ZERO_COMMENT_SCAN_OK (42 files)`).
+
+## Task 5 — Claim-Level Citation Verifier & Research-Specific Generation Metrics
+- **What:**
+  - Added comment-free `backend/app/generation/citation_verifier.py` reusing `CitationRecord`, `build_citations_from_answer`, `extract_cited_markers`, and `is_abstention_text` from `app.generation.prompts` (plus new shared `strip_citation_markers` helper in `prompts.py` to avoid duplicating marker regexes).
+  - Implemented `split_into_claims` (preserving `et al.`, `e.g.`, `i.e.`, `Fig.`, `Sec.`, decimals, trailing markers after punctuation, and stripping markdown headers/horizontal rules/list prefixes), `ClaimVerification`, `CitationVerificationReport`, `ClaimVerifier` (`verify` + event-loop-safe `verify_async` via `asyncio.to_thread` when a `RerankerProtocol` is provided), `score_abstention_accuracy`, and `score_multi_hop_accuracy`.
+  - Separated valid markers (`1 <= idx <= len(chunks)`) from out-of-range fabricated `invalid_markers` (e.g. `[C99]`), returning `None` for zero-denominator or missing-ground-truth metrics (never fake `0.0`), guarding against non-finite reranker logits, matching `expected_paper_ids` against both `paper_id` and `arxiv_id` strictly over supporting pairs, and detecting explicit/natural abstentions without false positives on cited nuanced answers.
+  - Added `ClaimVerificationSchema` and `CitationVerificationReportSchema` to `backend/app/schemas/query.py` (`QueryResponse.verification`), wired optional `claim_verifier: ClaimVerifier | None = None` (defaulting to lightweight `ClaimVerifier()`) into `RAGGenerationService` for both empty-retrieval and LLM responses, added shared `_serialize_citation`/`_serialize_verification` helpers in `backend/app/api/v1/query.py`, and re-exported public symbols from `app.generation` and `app.schemas`.
+  - Added TDD suite `backend/tests/test_citations.py` (8 tests) and updated line 675 of `backend/tests/test_generation.py` to assert the populated `CitationVerificationReport` instead of `None`.
+  - Stamped `d7f471c` on Task 4 Fix Round 1 above and updated `FILE_ROLES.md` and `docs/ROADMAP.md` (M5 checked off).
+- **Why:** Provide deterministic, event-loop-safe, zero-fabricated-metric claim-level citation verification for both live `/api/v1/query` responses (JSON and SSE) and Task 8 experiment evaluation aggregation.
+- **Verification:** TDD RED (`ModuleNotFoundError: No module named 'app.generation.citation_verifier'`) -> GREEN (`uv run pytest backend/tests -v`: 56 passed in 3.89s, 0 warnings), `uv run ruff check backend/` (`All checks passed!`), and zero-comment/docstring scan (`ZERO_COMMENT_SCAN_OK (44 files)`).

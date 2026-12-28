@@ -17,6 +17,7 @@ _BRACKET_PATTERN = re.compile(r"\[([^\[\]]+)\]")
 _MARKER_GROUP_PATTERN = re.compile(r"^C([1-9]\d*)(?:\s*,\s*C([1-9]\d*))*$")
 _SINGLE_MARKER_PATTERN = re.compile(r"C([1-9]\d*)")
 _DEFAULT_EXCERPT_CHARS = 240
+_PUNCTUATION_SPACE_PATTERN = re.compile(r"\s+([.,!?;:])")
 
 
 @dataclass(frozen=True)
@@ -94,6 +95,18 @@ def extract_cited_markers(text: str) -> list[str]:
                 seen.add(normalized)
                 markers.append(normalized)
     return markers
+
+
+def strip_citation_markers(text: str) -> str:
+    def _replace(match: re.Match[str]) -> str:
+        inner = match.group(1).strip()
+        if _MARKER_GROUP_PATTERN.match(inner):
+            return " "
+        return match.group(0)
+
+    stripped = _BRACKET_PATTERN.sub(_replace, text)
+    compact = " ".join(stripped.split())
+    return _PUNCTUATION_SPACE_PATTERN.sub(r"\1", compact).strip()
 
 
 def build_citations_from_answer(

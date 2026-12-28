@@ -4,13 +4,12 @@ from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from typing import Any, Literal, Protocol
 
+from app.generation.citation_verifier import CitationVerificationReport, ClaimVerifier
 from app.generation.llm_client import LLMClientProtocol, LLMResponse
 from app.generation.prompts import (
     ABSTENTION_PHRASE,
     CitationRecord,
-    build_citations_from_answer,
     build_rag_messages,
-    is_abstention_text,
 )
 from app.retrieval.config import (
     STAGE_LATENCY_KEYS,
@@ -53,7 +52,7 @@ class RAGAnswer:
     applied_filters: dict[str, Any]
     rewritten_query: str
     retrieved_chunks: list[RetrievedChunk]
-    verification: dict[str, Any] | None = None
+    verification: CitationVerificationReport | None = None
 
 
 @dataclass(frozen=True)
@@ -80,9 +79,11 @@ class RAGGenerationService:
         self,
         retriever: RetrieverProtocol,
         llm_client: LLMClientProtocol,
+        claim_verifier: ClaimVerifier | None = None,
     ) -> None:
         self._retriever = retriever
         self._llm_client = llm_client
+        self._claim_verifier = claim_verifier if claim_verifier is not None else ClaimVerifier()
 
     async def answer(
         self,
@@ -134,7 +135,7 @@ class RAGGenerationService:
                 timeout_s=timeout_s,
             )
 
-        return self._finalize_answer(
+        return await self._finalize_answer(
             query=query,
             config=config,
             retrieval_result=retrieval_result,
@@ -189,7 +190,7 @@ class RAGGenerationService:
         if llm_response is None:
             raise RuntimeError("LLM stream finished without a completion event")
 
-        final_answer = self._finalize_answer(
+        final_answer = await self._finalize_answer(
             query=query,
             config=config,
             retrieval_result=retrieval_result,
@@ -208,6 +209,15 @@ class RAGGenerationService:
         latencies: dict[str, float | None],
         request_start: float,
     ) -> RAGAnswer:
+        verification = CitationVerificationReport(
+            claims=[],
+            citations=[],
+            citation_precision=None,
+            citation_coverage=None,
+            citation_recall=None,
+            unsupported_claim_rate=None,
+            abstained=True,
+        )
         latencies["context_construction"] = 0.0
         latencies["llm_ttft"] = None
         latencies["llm_generation"] = 0.0
@@ -227,10 +237,10 @@ class RAGGenerationService:
             applied_filters=dict(retrieval_result.applied_filters),
             rewritten_query=retrieval_result.rewritten_query,
             retrieved_chunks=[],
-            verification=None,
+            verification=verification,
         )
 
-    def _finalize_answer(
+    async def _finalize_answer(
         self,
         *,
         query: str,
@@ -240,12 +250,12 @@ class RAGGenerationService:
         latencies: dict[str, float | None],
         request_start: float,
     ) -> RAGAnswer:
-        abstained = is_abstention_text(llm_response.text)
-        citations = (
-            []
-            if abstained
-            else build_citations_from_answer(llm_response.text, retrieval_result.chunks)
+        verification = await self._claim_verifier.verify_async(
+            llm_response.text,
+            retrieval_result.chunks,
         )
+        abstained = verification.abstained
+        citations = [] if abstained else list(verification.citations)
         latencies["llm_ttft"] = llm_response.ttft_ms
         latencies["llm_generation"] = llm_response.generation_ms
         latencies["end_to_end"] = _elapsed_ms(request_start)
@@ -264,5 +274,5 @@ class RAGGenerationService:
             applied_filters=dict(retrieval_result.applied_filters),
             rewritten_query=retrieval_result.rewritten_query,
             retrieved_chunks=list(retrieval_result.chunks),
-            verification=None,
+            verification=verification,
         )
