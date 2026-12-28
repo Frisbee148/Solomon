@@ -131,8 +131,18 @@ def build_parser() -> argparse.ArgumentParser:
 
 async def _main_async(args: argparse.Namespace) -> None:
     settings = get_settings()
-    db_manager = DatabaseManager(settings.database_url)
-    llm_client = OpenAICompatLLMClient.from_settings(settings)
+    override_model = args.llm_model.strip() if isinstance(args.llm_model, str) else None
+    resolved_settings = (
+        settings.model_copy(update={"llm_model": override_model})
+        if override_model
+        else settings
+    )
+    db_manager = DatabaseManager(resolved_settings.database_url)
+    llm_client: OpenAICompatLLMClient | None = (
+        OpenAICompatLLMClient.from_settings(resolved_settings)
+        if args.compare is None and not args.retrieval_only
+        else None
+    )
     try:
         async with db_manager.async_session() as session:
             if args.compare is not None:
@@ -155,8 +165,8 @@ async def _main_async(args: argparse.Namespace) -> None:
             if args.resume is not None and len(modes) != 1:
                 raise SystemExit("--resume requires a single retrieval mode")
 
-            embedder = SentenceTransformerEmbedder(model_name=settings.embedding_model)
-            reranker = CrossEncoderReranker(model_name=settings.reranker_model)
+            embedder = SentenceTransformerEmbedder(model_name=resolved_settings.embedding_model)
+            reranker = CrossEncoderReranker(model_name=resolved_settings.reranker_model)
             bm25 = BM25Retriever()
             orchestrator = RetrievalOrchestrator(
                 session=session,
@@ -167,15 +177,15 @@ async def _main_async(args: argparse.Namespace) -> None:
             runner = ExperimentRunner(
                 session=session,
                 retriever=orchestrator,
-                llm_client=None if args.retrieval_only else llm_client,
+                llm_client=llm_client,
                 claim_verifier=ClaimVerifier(reranker=reranker),
                 ragas_evaluator=RagasEvaluator.from_settings(
-                    settings,
+                    resolved_settings,
                     embedder=embedder,
-                    llm_model=args.llm_model,
                 ),
-                cost_calculator=CostCalculator.from_settings(settings),
+                cost_calculator=CostCalculator.from_settings(resolved_settings),
                 dataset_loader=EvalDatasetLoader(base_dir=Path(args.dataset_dir)),
+                secret_to_redact=resolved_settings.hf_token,
             )
 
             completed_experiments: list[Experiment] = []
@@ -202,18 +212,19 @@ async def _main_async(args: argparse.Namespace) -> None:
                     sample_limit=args.sample_limit,
                     stratified=not args.no_stratify,
                     resume_experiment_id=args.resume,
-                    llm_model=args.llm_model or settings.llm_model,
-                    embedding_model=settings.embedding_model,
-                    reranker_model=settings.reranker_model,
-                    chunk_size=settings.chunk_size,
-                    chunk_overlap=settings.chunk_overlap,
+                    llm_model=resolved_settings.llm_model,
+                    embedding_model=resolved_settings.embedding_model,
+                    reranker_model=resolved_settings.reranker_model,
+                    chunk_size=resolved_settings.chunk_size,
+                    chunk_overlap=resolved_settings.chunk_overlap,
                 )
                 exp = await runner.run(spec)
                 completed_experiments.append(exp)
 
             print(format_summary_table(completed_experiments))
     finally:
-        await llm_client.aclose()
+        if llm_client is not None:
+            await llm_client.aclose()
         await db_manager.close()
 
 

@@ -50,6 +50,7 @@ _SAFE_REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 _RATE_LIMIT_EXEMPT_PATHS: frozenset[str] = frozenset(
     {"/health", "/ready", "/metrics", "/api/v1/health", "/api/v1/ready"}
 )
+_TIMEOUT_EXEMPT_PATHS: frozenset[str] = frozenset({"/api/v1/experiments/run"})
 _MAX_TRACKED_CLIENTS = 10_000
 
 
@@ -226,6 +227,11 @@ class RequestTimeoutMiddleware:
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        path = scope.get("path", "").rstrip("/")
+        if path in _TIMEOUT_EXEMPT_PATHS:
             await self.app(scope, receive, send)
             return
 
@@ -413,17 +419,47 @@ def create_app(
         session: SessionDep,
         orchestrator: OrchestratorDep,
     ) -> ExperimentRunner:
+        default_ragas = RagasEvaluator.from_settings(
+            resolved_settings,
+            embedder=fastapi_app.state.embedder,
+        )
+
+        @asynccontextmanager
+        async def _runtime_factory(
+            llm_model: str | None,
+            timeout_s: float | None,
+        ) -> AsyncIterator[tuple[OpenAICompatLLMClient, RagasEvaluator]]:
+            effective_model = llm_model or resolved_settings.llm_model
+            if effective_model == resolved_settings.llm_model and timeout_s is None:
+                yield (fastapi_app.state.llm_client, default_ragas)
+                return
+            effective_settings = resolved_settings.model_copy(
+                update={"llm_model": effective_model}
+            )
+            scoped_client = OpenAICompatLLMClient.from_settings(
+                effective_settings,
+                timeout_s=30.0 if timeout_s is None else timeout_s,
+            )
+            scoped_ragas = RagasEvaluator.from_settings(
+                effective_settings,
+                embedder=fastapi_app.state.embedder,
+                timeout_s=timeout_s,
+            )
+            try:
+                yield (scoped_client, scoped_ragas)
+            finally:
+                await scoped_client.aclose()
+
         return ExperimentRunner(
             session=session,
             retriever=orchestrator,
             llm_client=fastapi_app.state.llm_client,
             claim_verifier=ClaimVerifier(reranker=fastapi_app.state.reranker),
-            ragas_evaluator=RagasEvaluator.from_settings(
-                resolved_settings,
-                embedder=fastapi_app.state.embedder,
-            ),
+            ragas_evaluator=default_ragas,
             cost_calculator=fastapi_app.state.cost_calculator,
             dataset_loader=EvalDatasetLoader(),
+            runtime_factory=_runtime_factory,
+            secret_to_redact=resolved_settings.hf_token,
         )
 
     def _db_manager_dep() -> DatabaseManager:

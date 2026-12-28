@@ -1,5 +1,6 @@
 import asyncio
 import math
+import numbers
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
@@ -59,7 +60,7 @@ def _sanitize_score(raw_value: Any) -> float | None:
         raw_value = raw_value.value
     if raw_value is None or isinstance(raw_value, bool):
         return None
-    if not isinstance(raw_value, (int, float)):
+    if not isinstance(raw_value, numbers.Real):
         return None
     score = float(raw_value)
     if not math.isfinite(score):
@@ -71,7 +72,7 @@ def _empty_sample_scores() -> dict[str, float | None]:
     return dict.fromkeys(RAGAS_METRIC_NAMES, None)
 
 
-def _format_error(exc: Exception, secret: str | None = None, limit: int = 300) -> str:
+def format_redacted_error(exc: Exception, secret: str | None = None, limit: int = 300) -> str:
     raw = f"{type(exc).__name__}: {exc}"
     if secret and secret.strip():
         raw = raw.replace(secret.strip(), "[REDACTED]")
@@ -101,6 +102,7 @@ def _build_local_ragas_embedding(
 ) -> Any:
     class _LocalEmbedderAdapter(base_cls):
         def __init__(self, backend: QueryEmbedderProtocol) -> None:
+            super().__init__()
             self._backend = backend
 
         def embed_text(self, text: str, **kwargs: Any) -> list[float]:
@@ -225,7 +227,7 @@ class RagasEvaluator:
                     per_sample[sample.sample_id] = cleaned
                     per_sample_errors[sample.sample_id] = None
                 except Exception as exc:
-                    message = _format_error(exc, secret=self._llm_api_key)
+                    message = format_redacted_error(exc, secret=self._llm_api_key)
                     per_sample[sample.sample_id] = _empty_sample_scores()
                     per_sample_errors[sample.sample_id] = message
                     if message not in errors:
@@ -276,7 +278,7 @@ class RagasEvaluator:
                 "context_recall": ContextRecall(llm=llm),
             }
         except Exception as exc:
-            message = _format_error(exc, secret=self._llm_api_key)
+            message = format_redacted_error(exc, secret=self._llm_api_key)
             if openai_client is not None:
                 await openai_client.close()
             return RagasResult(
@@ -356,7 +358,8 @@ class RagasEvaluator:
                     )
                 return _sanitize_score(raw), None
             except Exception as exc:
-                return None, f"{metric_name}: {_format_error(exc, secret=self._llm_api_key)}"
+                err_text = format_redacted_error(exc, secret=self._llm_api_key)
+                return None, f"{metric_name}: {err_text}"
 
         async def _score_one(sample: RagasSampleInput) -> None:
             async with semaphore:

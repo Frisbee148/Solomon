@@ -1,7 +1,10 @@
+import asyncio
+import contextlib
 import math
 import time
 from collections import defaultdict
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
+from contextlib import AbstractAsyncContextManager
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from typing import Any, Literal
@@ -13,7 +16,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import Chunk, Experiment, ExperimentSample, Paper
 from app.evaluation.dataset import EvalCategory, EvalDatasetLoader, EvalSample, LabelStatus
-from app.evaluation.ragas_eval import RAGAS_METRIC_NAMES, RagasEvaluator, RagasSampleInput
+from app.evaluation.ragas_eval import (
+    RAGAS_METRIC_NAMES,
+    RagasEvaluator,
+    RagasSampleInput,
+    format_redacted_error,
+)
 from app.evaluation.retrieval_metrics import DEFAULT_KS, RetrievalMetricSuite
 from app.generation.citation_verifier import (
     ClaimVerifier,
@@ -471,6 +479,44 @@ def _aggregate_cost_metrics(rows: Sequence[ExperimentSample]) -> dict[str, Any]:
     }
 
 
+RuntimeFactory = Callable[
+    [str | None, float | None],
+    AbstractAsyncContextManager[tuple[LLMClientProtocol, RagasEvaluator]],
+]
+
+
+def _validate_resume_compatibility(experiment: Experiment, spec: ExperimentSpec) -> None:
+    mismatches: list[str] = []
+    if experiment.dataset_version != spec.dataset_version:
+        mismatches.append(
+            f"dataset_version ({experiment.dataset_version!r} != {spec.dataset_version!r})"
+        )
+    if experiment.dataset_split != spec.dataset_split:
+        mismatches.append(f"dataset_split ({experiment.dataset_split!r} != {spec.dataset_split!r})")
+
+    existing_cfg = experiment.config_json if isinstance(experiment.config_json, Mapping) else {}
+    existing_config_id = existing_cfg.get("config_id", experiment.config_id)
+    if experiment.config_id != spec.config_id or existing_config_id != spec.config_id:
+        mismatches.append(f"config_id ({experiment.config_id!r} != {spec.config_id!r})")
+
+    checks: tuple[tuple[str, Any], ...] = (
+        ("retrieval_mode", spec.retrieval_config.mode.value),
+        ("top_k", spec.retrieval_config.top_k),
+        ("candidate_k", spec.retrieval_config.candidate_k),
+        ("use_reranker", spec.retrieval_config.use_reranker),
+    )
+    for key, expected in checks:
+        if key in existing_cfg and existing_cfg[key] != expected:
+            mismatches.append(f"{key} ({existing_cfg[key]!r} != {expected!r})")
+
+    if spec.run_generation and "llm_model" in existing_cfg:
+        if existing_cfg["llm_model"] != spec.llm_model:
+            mismatches.append(f"llm_model ({existing_cfg['llm_model']!r} != {spec.llm_model!r})")
+
+    if mismatches:
+        raise ValueError("Resume experiment config mismatch: " + ", ".join(mismatches))
+
+
 class ExperimentRunner:
     def __init__(
         self,
@@ -482,6 +528,8 @@ class ExperimentRunner:
         ragas_evaluator: RagasEvaluator | None = None,
         cost_calculator: CostCalculator | None = None,
         dataset_loader: EvalDatasetLoader | None = None,
+        runtime_factory: RuntimeFactory | None = None,
+        secret_to_redact: str | None = None,
     ) -> None:
         self._session = session
         self._retriever = retriever
@@ -492,6 +540,8 @@ class ExperimentRunner:
         self._dataset_loader = (
             dataset_loader if dataset_loader is not None else EvalDatasetLoader()
         )
+        self._runtime_factory = runtime_factory
+        self._secret_to_redact = secret_to_redact
 
     async def _load_or_create_experiment(
         self,
@@ -506,13 +556,7 @@ class ExperimentRunner:
             ).scalar_one_or_none()
             if experiment is None:
                 raise LookupError(f"Experiment {spec.resume_experiment_id} not found")
-            if (
-                experiment.dataset_version != spec.dataset_version
-                or experiment.dataset_split != spec.dataset_split
-            ):
-                raise ValueError(
-                    "Resume experiment dataset_version/dataset_split does not match spec"
-                )
+            _validate_resume_compatibility(experiment, spec)
             experiment.status = "running"
             await self._session.commit()
             await self._session.refresh(experiment)
@@ -693,9 +737,8 @@ class ExperimentRunner:
         samples: Sequence[EvalSample],
         existing_by_id: dict[str, ExperimentSample],
         spec: ExperimentSpec,
+        llm_client: LLMClientProtocol,
     ) -> bool:
-        if self._llm_client is None:
-            raise ValueError("llm_client is required when run_generation=True")
         had_failure = False
         for sample in samples:
             row = existing_by_id.get(sample.sample_id)
@@ -748,7 +791,7 @@ class ExperimentRunner:
             context_ms = (time.perf_counter() - ctx_start) * 1000.0
             gen_start = time.perf_counter()
             try:
-                llm_response = await self._llm_client.complete(
+                llm_response = await llm_client.complete(
                     messages,
                     max_tokens=spec.max_tokens,
                     temperature=spec.temperature,
@@ -765,12 +808,13 @@ class ExperimentRunner:
                 latencies["context_construction"] = context_ms
                 latencies["llm_ttft"] = None
                 latencies["llm_generation"] = None
+                latencies["end_to_end"] = None
                 row.stage_latencies_ms = latencies
                 metrics_payload["generation"] = {
                     "model": spec.llm_model,
                     "provider": None,
                     "empty_retrieval_abstention": False,
-                    "error": f"{type(exc).__name__}: {exc}",
+                    "error": format_redacted_error(exc, secret=self._secret_to_redact),
                 }
                 row.metrics_json = metrics_payload
                 await self._session.commit()
@@ -855,6 +899,7 @@ class ExperimentRunner:
         self,
         samples: Sequence[EvalSample],
         existing_by_id: dict[str, ExperimentSample],
+        ragas_evaluator: RagasEvaluator,
     ) -> tuple[bool, str | None]:
         eligible_inputs: list[RagasSampleInput] = []
         eligible_rows: dict[str, ExperimentSample] = {}
@@ -895,7 +940,7 @@ class ExperimentRunner:
         if not eligible_inputs:
             return False, None
 
-        ragas_result = await self._ragas_evaluator.evaluate_samples(eligible_inputs)
+        ragas_result = await ragas_evaluator.evaluate_samples(eligible_inputs)
         had_failure = False
         for item in eligible_inputs:
             row = eligible_rows[item.sample_id]
@@ -921,7 +966,24 @@ class ExperimentRunner:
             had_failure = True
         return had_failure, ragas_result.ragas_error
 
+    async def _mark_experiment_failed(self, experiment_id: UUID) -> None:
+        await self._session.rollback()
+        failed_exp = (
+            await self._session.execute(select(Experiment).where(Experiment.id == experiment_id))
+        ).scalar_one_or_none()
+        if failed_exp is not None:
+            failed_exp.status = "failed"
+            await self._session.commit()
+
+    async def _finalize_failed(self, experiment_id: UUID) -> None:
+        mark_task = asyncio.create_task(self._mark_experiment_failed(experiment_id))
+        while not mark_task.done():
+            with contextlib.suppress(asyncio.CancelledError):
+                await asyncio.shield(mark_task)
+
     async def run(self, spec: ExperimentSpec) -> Experiment:
+        if spec.run_generation and self._llm_client is None and self._runtime_factory is None:
+            raise ValueError("llm_client is required when run_generation=True")
         all_samples = self._dataset_loader.load(spec.dataset_version, spec.dataset_split)
         selected_samples = _select_samples(all_samples, spec.sample_limit, spec.stratified)
         experiment, existing_by_id = await self._load_or_create_experiment(spec, selected_samples)
@@ -933,18 +995,45 @@ class ExperimentRunner:
             ragas_partial = False
             ragas_error: str | None = None
             if spec.run_generation:
-                gen_partial = await self._run_generation_stage(
-                    selected_samples,
-                    existing_by_id,
-                    spec,
+                use_factory = self._runtime_factory is not None and (
+                    spec.llm_model is not None or spec.timeout_s is not None
                 )
-                if spec.run_citations:
-                    await self._run_citation_stage(selected_samples, existing_by_id)
-                if spec.run_ragas:
-                    ragas_partial, ragas_error = await self._run_ragas_stage(
+                if use_factory and self._runtime_factory is not None:
+                    async with self._runtime_factory(spec.llm_model, spec.timeout_s) as (
+                        active_llm,
+                        active_ragas,
+                    ):
+                        gen_partial = await self._run_generation_stage(
+                            selected_samples,
+                            existing_by_id,
+                            spec,
+                            active_llm,
+                        )
+                        if spec.run_citations:
+                            await self._run_citation_stage(selected_samples, existing_by_id)
+                        if spec.run_ragas:
+                            ragas_partial, ragas_error = await self._run_ragas_stage(
+                                selected_samples,
+                                existing_by_id,
+                                active_ragas,
+                            )
+                else:
+                    if self._llm_client is None:
+                        raise ValueError("llm_client is required when run_generation=True")
+                    gen_partial = await self._run_generation_stage(
                         selected_samples,
                         existing_by_id,
+                        spec,
+                        self._llm_client,
                     )
+                    if spec.run_citations:
+                        await self._run_citation_stage(selected_samples, existing_by_id)
+                    if spec.run_ragas:
+                        ragas_partial, ragas_error = await self._run_ragas_stage(
+                            selected_samples,
+                            existing_by_id,
+                            self._ragas_evaluator,
+                        )
 
             final_rows = list(
                 (
@@ -980,14 +1069,6 @@ class ExperimentRunner:
             await self._session.commit()
             await self._session.refresh(experiment)
             return experiment
-        except Exception:
-            await self._session.rollback()
-            failed_exp = (
-                await self._session.execute(
-                    select(Experiment).where(Experiment.id == experiment_id)
-                )
-            ).scalar_one_or_none()
-            if failed_exp is not None:
-                failed_exp.status = "failed"
-                await self._session.commit()
+        except (Exception, asyncio.CancelledError):
+            await self._finalize_failed(experiment_id)
             raise

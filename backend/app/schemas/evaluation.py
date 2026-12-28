@@ -44,6 +44,14 @@ class ExperimentRunRequest(BaseModel):
             raise ValueError("field must not be blank")
         return stripped
 
+    @field_validator("llm_model")
+    @classmethod
+    def normalize_llm_model(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        stripped = value.strip()
+        return stripped or None
+
     def to_retrieval_config(self) -> RetrievalConfig:
         return RetrievalConfig(
             mode=self.retrieval_mode,

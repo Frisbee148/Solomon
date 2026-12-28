@@ -1,8 +1,11 @@
 import asyncio
 import json
 import math
+import sys
+import types
 import uuid
 from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -1153,3 +1156,577 @@ def test_run_experiments_cli_parser_and_table_formatting() -> None:
     assert not math.isnan(float(exp.retrieval_metrics["mrr@10"]))
     parsed_json = json.loads(json.dumps(exp.retrieval_metrics))
     assert parsed_json["ndcg@10"] is None
+
+
+async def test_ragas_evaluator_evaluate_live_with_mocked_backends(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    events: dict[str, Any] = {"closed": False, "base_init_called": False, "calls": []}
+
+    class _FakeAsyncOpenAI:
+        def __init__(self, **kwargs: Any) -> None:
+            events["openai_kwargs"] = kwargs
+
+        async def close(self) -> None:
+            events["closed"] = True
+
+    class _FakeBaseRagasEmbedding:
+        def __init__(self, cache: Any = None) -> None:
+            events["base_init_called"] = True
+            self.cache = cache
+
+    class _FakeResult:
+        def __init__(self, value: Any) -> None:
+            self.value = value
+
+    class _FakeMetric:
+        def __init__(self, metric_name: str, return_value: Any) -> None:
+            self._metric_name = metric_name
+            self._return_value = return_value
+
+        async def ascore(self, **kwargs: Any) -> _FakeResult:
+            events["calls"].append((self._metric_name, kwargs))
+            return _FakeResult(self._return_value)
+
+    class _FakeFaithfulness(_FakeMetric):
+        def __init__(self, llm: Any) -> None:
+            _ = llm
+            super().__init__("faithfulness", np.float32(0.85))
+
+    class _FakeAnswerRelevancy(_FakeMetric):
+        def __init__(self, llm: Any, embeddings: Any) -> None:
+            _ = llm
+            events["relevancy_embeddings"] = embeddings
+            super().__init__("answer_relevancy", 0.75)
+
+    class _FakeAnswerCorrectness(_FakeMetric):
+        def __init__(self, llm: Any, embeddings: Any) -> None:
+            _ = (llm, embeddings)
+            super().__init__("answer_correctness", float("nan"))
+
+    class _FakeContextPrecision(_FakeMetric):
+        def __init__(self, llm: Any) -> None:
+            _ = llm
+            super().__init__("context_precision", np.float64(0.9))
+
+    class _FakeContextRecall(_FakeMetric):
+        def __init__(self, llm: Any) -> None:
+            _ = llm
+            super().__init__("context_recall", 1)
+
+    class _FakeEmbedder:
+        def embed_texts(self, texts: list[str]) -> list[list[float]]:
+            return [[0.5, 0.5] for _ in texts]
+
+        def embed_query(self, query: str) -> list[float]:
+            _ = query
+            return [0.5, 0.5]
+
+    fake_openai = types.ModuleType("openai")
+    fake_openai.AsyncOpenAI = _FakeAsyncOpenAI
+    fake_ragas_emb = types.ModuleType("ragas.embeddings.base")
+    fake_ragas_emb.BaseRagasEmbedding = _FakeBaseRagasEmbedding
+    fake_ragas_llms = types.ModuleType("ragas.llms")
+    fake_ragas_llms.llm_factory = lambda model, provider, client: (model, provider, client)
+    fake_ragas_metrics = types.ModuleType("ragas.metrics.collections")
+    fake_ragas_metrics.Faithfulness = _FakeFaithfulness
+    fake_ragas_metrics.AnswerRelevancy = _FakeAnswerRelevancy
+    fake_ragas_metrics.AnswerCorrectness = _FakeAnswerCorrectness
+    fake_ragas_metrics.ContextPrecision = _FakeContextPrecision
+    fake_ragas_metrics.ContextRecall = _FakeContextRecall
+
+    monkeypatch.setitem(sys.modules, "openai", fake_openai)
+    monkeypatch.setitem(sys.modules, "ragas.embeddings.base", fake_ragas_emb)
+    monkeypatch.setitem(sys.modules, "ragas.llms", fake_ragas_llms)
+    monkeypatch.setitem(sys.modules, "ragas.metrics.collections", fake_ragas_metrics)
+
+    evaluator = RagasEvaluator(
+        llm_base_url="https://router.huggingface.co/v1",
+        llm_api_key="hf_live_secret",
+        llm_model="override-judge-model",
+        embedder=_FakeEmbedder(),
+        timeout_s=15.0,
+    )
+    result = await evaluator.evaluate_samples(
+        [
+            RagasSampleInput(
+                sample_id="live-1",
+                question="What is attention?",
+                answer="Attention weights tokens.",
+                contexts=["Attention computes weighted sums over values."],
+                reference_answer="Attention maps queries and keys to weighted values.",
+            )
+        ]
+    )
+    assert events["closed"] is True
+    assert events["base_init_called"] is True
+    assert events["openai_kwargs"]["base_url"] == "https://router.huggingface.co/v1"
+    assert events["openai_kwargs"]["api_key"] == "hf_live_secret"
+    assert events["relevancy_embeddings"].cache is None
+    assert await events["relevancy_embeddings"].aembed_text("hi") == [0.5, 0.5]
+    assert [name for name, _ in events["calls"]] == list(RAGAS_METRIC_NAMES)
+    assert result.faithfulness == pytest.approx(0.85, rel=1e-5)
+    assert result.answer_relevancy == pytest.approx(0.75)
+    assert result.answer_correctness is None
+    assert result.context_precision == pytest.approx(0.9)
+    assert result.context_recall == pytest.approx(1.0)
+    assert result.ragas_error is None
+
+
+async def test_experiment_runner_resumes_failed_generation_and_ragas_only(
+    db_session: AsyncSession,
+    tmp_path: Path,
+) -> None:
+    base_dir, test_samples = _build_eval_dataset(tmp_path, version="v1-partial-resume")
+    c1 = _make_chunk(
+        "1706.03762:p1:c0",
+        str(uuid.uuid4()),
+        "1706.03762",
+        "Attention",
+        "Scaled dot-product attention divides dot products by sqrt key dimension.",
+        1,
+    )
+    c2 = _make_chunk(
+        "2106.09685:p1:c0",
+        str(uuid.uuid4()),
+        "2106.09685",
+        "LoRA",
+        "LoRA injects trainable low-rank decomposition matrices.",
+        2,
+    )
+    chunk_map = {
+        test_samples[0].question: [c1],
+        test_samples[1].question: [c1, c2],
+        test_samples[2].question: [c1],
+    }
+    secret = "hf_generation_secret_xyz"
+
+    class _SecretFailingLLM(_FakeLLMClient):
+        async def complete(
+            self,
+            messages: Any,
+            max_tokens: int = 1024,
+            temperature: float = 0.0,
+            timeout_s: float | None = None,
+        ) -> LLMResponse:
+            _ = (max_tokens, temperature, timeout_s)
+            prompt = str(messages[-1]["content"])
+            self.calls.append(prompt)
+            if "LoRA adapters" in prompt:
+                raise LLMProviderError(f"429 quota hit for {secret}", status_code=429)
+            if "Mars rover" in prompt:
+                return LLMResponse(
+                    text="Mars accuracy is 99% [C1].",
+                    input_tokens=100,
+                    output_tokens=20,
+                    ttft_ms=10.0,
+                    generation_ms=20.0,
+                    model="paid-eval-model",
+                    provider="mock",
+                )
+            return LLMResponse(
+                text=(
+                    "Scaled dot-product attention divides dot products by sqrt key dimension [C1]."
+                ),
+                input_tokens=100,
+                output_tokens=20,
+                ttft_ms=10.0,
+                generation_ms=20.0,
+                model="paid-eval-model",
+                provider="mock",
+            )
+
+    async def first_ragas(sample: RagasSampleInput) -> dict[str, float | None]:
+        if sample.sample_id == "test-unans":
+            raise RuntimeError("429 judge error")
+        return dict.fromkeys(RAGAS_METRIC_NAMES, 0.9)
+
+    first_runner = ExperimentRunner(
+        session=db_session,
+        retriever=_RecordingRetriever(chunk_map),
+        llm_client=_SecretFailingLLM({}),
+        claim_verifier=ClaimVerifier(),
+        ragas_evaluator=RagasEvaluator(metric_scorer=first_ragas),
+        cost_calculator=_make_cost_calculator(),
+        dataset_loader=EvalDatasetLoader(base_dir=base_dir),
+        secret_to_redact=secret,
+    )
+    spec = ExperimentSpec(
+        name="Partial Gen/RAGAS Run",
+        config_id="partial_resume_cfg",
+        dataset_version="v1-partial-resume",
+        dataset_split="test",
+        retrieval_config=RetrievalConfig(mode=RetrievalMode.HYBRID_RRF),
+        llm_model="paid-eval-model",
+    )
+    first_exp = await first_runner.run(spec)
+    assert first_exp.status == "partial"
+
+    rows_after_first = {
+        row.sample_id: row
+        for row in (
+            await db_session.execute(
+                select(ExperimentSample).where(ExperimentSample.experiment_id == first_exp.id)
+            )
+        )
+        .scalars()
+        .all()
+    }
+    failed_gen_row = rows_after_first["test-multi"]
+    assert failed_gen_row.generated_answer is None
+    assert failed_gen_row.input_tokens is None
+    assert failed_gen_row.output_tokens is None
+    assert failed_gen_row.estimated_cost_usd is None
+    assert failed_gen_row.stage_latencies_ms["end_to_end"] is None
+    assert secret not in str(failed_gen_row.metrics_json["generation"]["error"])
+    assert "[REDACTED]" in str(failed_gen_row.metrics_json["generation"]["error"])
+    assert first_exp.latency_metrics["end_to_end_ms"]["count"] == 2
+
+    resume_retriever = _RecordingRetriever(chunk_map)
+    resume_llm = _FakeLLMClient(
+        {
+            "LoRA adapters": (
+                "Transformers use scaled dot-product attention [C1]. "
+                "LoRA injects trainable low-rank decomposition matrices [C2]."
+            )
+        }
+    )
+    resume_ragas_ids: list[str] = []
+
+    async def resume_ragas(sample: RagasSampleInput) -> dict[str, float | None]:
+        resume_ragas_ids.append(sample.sample_id)
+        return dict.fromkeys(RAGAS_METRIC_NAMES, 0.6)
+
+    resume_runner = ExperimentRunner(
+        session=db_session,
+        retriever=resume_retriever,
+        llm_client=resume_llm,
+        claim_verifier=ClaimVerifier(),
+        ragas_evaluator=RagasEvaluator(metric_scorer=resume_ragas),
+        cost_calculator=_make_cost_calculator(),
+        dataset_loader=EvalDatasetLoader(base_dir=base_dir),
+    )
+    resumed_exp = await resume_runner.run(
+        ExperimentSpec(
+            name="Partial Gen/RAGAS Run",
+            config_id="partial_resume_cfg",
+            dataset_version="v1-partial-resume",
+            dataset_split="test",
+            retrieval_config=RetrievalConfig(mode=RetrievalMode.HYBRID_RRF),
+            resume_experiment_id=first_exp.id,
+            llm_model="paid-eval-model",
+        )
+    )
+    assert resumed_exp.status == "completed"
+    assert resume_retriever.calls == []
+    assert len(resume_llm.calls) == 1
+    assert "LoRA adapters" in resume_llm.calls[0]
+    assert set(resume_ragas_ids) == {"test-multi", "test-unans"}
+    assert resumed_exp.generation_metrics["faithfulness"] == pytest.approx(0.7)
+    assert resumed_exp.latency_metrics["end_to_end_ms"]["count"] == 3
+
+
+async def test_experiment_runner_validates_resume_config_and_missing_llm_before_create(
+    db_session: AsyncSession,
+    tmp_path: Path,
+) -> None:
+    base_dir, test_samples = _build_eval_dataset(tmp_path, version="v1-validate")
+    c1 = _make_chunk(
+        "1706.03762:p1:c0",
+        str(uuid.uuid4()),
+        "1706.03762",
+        "Attention",
+        "Scaled dot-product attention.",
+        1,
+    )
+    before_count = int((await db_session.execute(select(func.count(Experiment.id)))).scalar_one())
+    missing_llm_runner = ExperimentRunner(
+        session=db_session,
+        retriever=_RecordingRetriever({s.question: [c1] for s in test_samples}),
+        llm_client=None,
+        dataset_loader=EvalDatasetLoader(base_dir=base_dir),
+    )
+    with pytest.raises(ValueError, match="llm_client is required"):
+        await missing_llm_runner.run(
+            ExperimentSpec(
+                name="No LLM",
+                config_id="no_llm_cfg",
+                dataset_version="v1-validate",
+                dataset_split="test",
+                retrieval_config=RetrievalConfig(mode=RetrievalMode.BM25),
+                run_generation=True,
+                llm_model="paid-eval-model",
+            )
+        )
+    after_count = int((await db_session.execute(select(func.count(Experiment.id)))).scalar_one())
+    assert after_count == before_count
+
+    base_runner = ExperimentRunner(
+        session=db_session,
+        retriever=_RecordingRetriever({s.question: [c1] for s in test_samples}),
+        llm_client=_FakeLLMClient({}),
+        ragas_evaluator=RagasEvaluator(metric_scorer=lambda s: _const_scores(s, 0.8)),
+        dataset_loader=EvalDatasetLoader(base_dir=base_dir),
+    )
+    original = await base_runner.run(
+        ExperimentSpec(
+            name="Base",
+            config_id="orig_cfg",
+            dataset_version="v1-validate",
+            dataset_split="test",
+            retrieval_config=RetrievalConfig(
+                mode=RetrievalMode.HYBRID_RERANK,
+                top_k=10,
+                candidate_k=50,
+                use_reranker=True,
+            ),
+            llm_model="paid-eval-model",
+        )
+    )
+
+    mismatches = [
+        {"config_id": "other_cfg"},
+        {"retrieval_config": RetrievalConfig(mode=RetrievalMode.BM25, top_k=10, candidate_k=50)},
+        {
+            "retrieval_config": RetrievalConfig(
+                mode=RetrievalMode.HYBRID_RERANK, top_k=5, candidate_k=50, use_reranker=True
+            )
+        },
+        {
+            "retrieval_config": RetrievalConfig(
+                mode=RetrievalMode.HYBRID_RERANK, top_k=10, candidate_k=20, use_reranker=True
+            )
+        },
+        {
+            "retrieval_config": RetrievalConfig(
+                mode=RetrievalMode.HYBRID_RERANK, top_k=10, candidate_k=50, use_reranker=False
+            )
+        },
+        {"llm_model": "different-model"},
+    ]
+    for override in mismatches:
+        bad_spec = ExperimentSpec(
+            name="Mismatch",
+            config_id=override.get("config_id", "orig_cfg"),
+            dataset_version="v1-validate",
+            dataset_split="test",
+            retrieval_config=override.get(
+                "retrieval_config",
+                RetrievalConfig(
+                    mode=RetrievalMode.HYBRID_RERANK,
+                    top_k=10,
+                    candidate_k=50,
+                    use_reranker=True,
+                ),
+            ),
+            resume_experiment_id=original.id,
+            llm_model=override.get("llm_model", "paid-eval-model"),
+        )
+        with pytest.raises(ValueError, match="mismatch"):
+            await base_runner.run(bad_spec)
+
+
+async def _const_scores(sample: RagasSampleInput, value: float) -> dict[str, float | None]:
+    _ = sample
+    return dict.fromkeys(RAGAS_METRIC_NAMES, value)
+
+
+async def test_experiment_runner_cancelled_error_marks_failed(
+    db_session: AsyncSession,
+    tmp_path: Path,
+) -> None:
+    base_dir, _ = _build_eval_dataset(tmp_path, version="v1-cancel")
+
+    class _CancellingRetriever:
+        async def retrieve(self, query: str, config: RetrievalConfig) -> RetrievalResult:
+            _ = (query, config)
+            raise asyncio.CancelledError()
+
+    runner = ExperimentRunner(
+        session=db_session,
+        retriever=_CancellingRetriever(),
+        dataset_loader=EvalDatasetLoader(base_dir=base_dir),
+    )
+    with pytest.raises(asyncio.CancelledError):
+        await runner.run(
+            ExperimentSpec(
+                name="Cancelled Run",
+                config_id="cancelled_cfg",
+                dataset_version="v1-cancel",
+                dataset_split="test",
+                retrieval_config=RetrievalConfig(mode=RetrievalMode.BM25),
+                run_generation=False,
+            )
+        )
+    exp = (
+        await db_session.execute(select(Experiment).where(Experiment.config_id == "cancelled_cfg"))
+    ).scalar_one()
+    assert exp.status == "failed"
+
+
+async def test_llm_model_override_forwarded_and_timeout_exempt_route(
+    db_session: AsyncSession,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    base_dir, test_samples = _build_eval_dataset(tmp_path, version="v1-override")
+    c1 = _make_chunk(
+        "1706.03762:p1:c0",
+        str(uuid.uuid4()),
+        "1706.03762",
+        "Attention",
+        "Scaled dot-product attention divides dot products by sqrt key dimension.",
+        1,
+    )
+    observed: dict[str, Any] = {}
+
+    class _SlowLLM:
+        def __init__(self, model: str, timeout_s: float | None) -> None:
+            self._model = model
+            self._timeout_s = timeout_s
+
+        async def complete(
+            self,
+            messages: Any,
+            max_tokens: int = 1024,
+            temperature: float = 0.0,
+            timeout_s: float | None = None,
+        ) -> LLMResponse:
+            _ = (messages, max_tokens, temperature)
+            await asyncio.sleep(0.05)
+            observed["llm_model"] = self._model
+            observed["llm_timeout_s"] = timeout_s or self._timeout_s
+            return LLMResponse(
+                text="Scaled dot-product attention [C1].",
+                input_tokens=50,
+                output_tokens=10,
+                ttft_ms=5.0,
+                generation_ms=10.0,
+                model=self._model,
+                provider="mock",
+            )
+
+        async def stream(self, *args: Any, **kwargs: Any) -> AsyncIterator[StreamEvent]:
+            _ = (args, kwargs)
+            if False:
+                yield StreamEvent(event_type="token")
+
+    @asynccontextmanager
+    async def _runtime_factory(
+        llm_model: str | None,
+        timeout_s: float | None,
+    ) -> AsyncIterator[tuple[Any, RagasEvaluator]]:
+        observed["factory_llm_model"] = llm_model
+        observed["factory_timeout_s"] = timeout_s
+        yield (
+            _SlowLLM(llm_model or "default-model", timeout_s),
+            RagasEvaluator(
+                llm_model=llm_model,
+                metric_scorer=lambda s: _const_scores(s, 0.8),
+            ),
+        )
+
+    runner = ExperimentRunner(
+        session=db_session,
+        retriever=_RecordingRetriever({s.question: [c1] for s in test_samples}),
+        llm_client=_SlowLLM("default-model", 30.0),
+        cost_calculator=_make_cost_calculator(),
+        dataset_loader=EvalDatasetLoader(base_dir=base_dir),
+        runtime_factory=_runtime_factory,
+    )
+    app = create_app(
+        Settings(database_url=TEST_DATABASE_URL, hf_token=None, request_timeout_s=0.05),
+        db_manager=object(),
+        otel_exporter="none",
+    )
+
+    async def _override_session() -> AsyncIterator[AsyncSession]:
+        yield db_session
+
+    app.dependency_overrides[get_db_session] = _override_session
+    app.dependency_overrides[get_experiment_runner] = lambda: runner
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        resp = await client.post(
+            "/api/v1/experiments/run",
+            json={
+                "name": "Override Run",
+                "config_id": "override_cfg",
+                "dataset_version": "v1-override",
+                "dataset_split": "test",
+                "retrieval_mode": "bm25",
+                "llm_model": "custom/eval-llm-7b",
+                "timeout_s": 12.5,
+            },
+        )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["config_json"]["llm_model"] == "custom/eval-llm-7b"
+    assert observed["factory_llm_model"] == "custom/eval-llm-7b"
+    assert observed["llm_model"] == "custom/eval-llm-7b"
+    assert observed["factory_timeout_s"] == pytest.approx(12.5)
+    assert observed["llm_timeout_s"] == pytest.approx(12.5)
+
+    cli_seen: dict[str, Any] = {}
+
+    class _FakeDB:
+        def __init__(self, url: str) -> None:
+            _ = url
+
+        @asynccontextmanager
+        async def async_session(self) -> AsyncIterator[AsyncSession]:
+            yield db_session
+
+        async def close(self) -> None:
+            return None
+
+    class _FakeClient:
+        @classmethod
+        def from_settings(cls, settings: Settings, **kwargs: Any) -> "_FakeClient":
+            _ = kwargs
+            cli_seen["client_model"] = settings.llm_model
+            return cls()
+
+        async def aclose(self) -> None:
+            return None
+
+    class _FakeRagas:
+        @classmethod
+        def from_settings(cls, settings: Settings, **kwargs: Any) -> RagasEvaluator:
+            _ = kwargs
+            cli_seen["ragas_model"] = settings.llm_model
+            return RagasEvaluator(llm_model=settings.llm_model)
+
+    class _FakeRunner:
+        def __init__(self, **kwargs: Any) -> None:
+            _ = kwargs
+
+        async def run(self, spec: ExperimentSpec) -> Experiment:
+            cli_seen["spec_model"] = spec.llm_model
+            return Experiment(
+                id=uuid.uuid4(),
+                name=spec.name,
+                config_id=spec.config_id,
+                dataset_version=spec.dataset_version,
+                dataset_split=spec.dataset_split,
+                config_json={"retrieval_mode": spec.retrieval_config.mode.value},
+                status="completed",
+            )
+
+    monkeypatch.setattr(run_experiments, "DatabaseManager", _FakeDB)
+    monkeypatch.setattr(run_experiments, "OpenAICompatLLMClient", _FakeClient)
+    monkeypatch.setattr(run_experiments, "RagasEvaluator", _FakeRagas)
+    monkeypatch.setattr(run_experiments, "ExperimentRunner", _FakeRunner)
+    monkeypatch.setattr(run_experiments, "SentenceTransformerEmbedder", lambda **kw: object())
+    monkeypatch.setattr(run_experiments, "CrossEncoderReranker", lambda **kw: object())
+    monkeypatch.setattr(run_experiments, "BM25Retriever", lambda: object())
+    monkeypatch.setattr(run_experiments, "RetrievalOrchestrator", lambda **kw: object())
+    args = run_experiments.build_parser().parse_args(
+        ["--mode", "bm25", "--llm-model", "cli-chosen-model"]
+    )
+    await run_experiments._main_async(args)
+    assert cli_seen == {
+        "client_model": "cli-chosen-model",
+        "ragas_model": "cli-chosen-model",
+        "spec_model": "cli-chosen-model",
+    }
