@@ -57,6 +57,7 @@ _RATE_LIMIT_EXEMPT_PATHS: frozenset[str] = frozenset(
 _TIMEOUT_EXEMPT_PATHS: frozenset[str] = frozenset({"/api/v1/experiments/run"})
 _RESERVED_SPA_PREFIXES: tuple[str, ...] = (
     "/api",
+    "/assets",
     "/metrics",
     "/health",
     "/ready",

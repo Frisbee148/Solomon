@@ -388,11 +388,11 @@ export function ResearchChat({ indexedPaperCount }: ResearchChatProps) {
                   <span className="inline-flex items-center gap-1 rounded-full bg-indigo-50 px-2 py-0.5 text-[11px] font-medium text-indigo-700">
                     Streaming…
                   </span>
-                ) : streamingText ? (
+                ) : (
                   <span className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-700">
                     Incomplete
                   </span>
-                ) : null}
+                )}
                 {result?.cache_hit ? (
                   <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700">
                     Cache Hit

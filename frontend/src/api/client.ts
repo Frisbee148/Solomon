@@ -2,8 +2,6 @@ import type {
   ColdStartFilter,
   DashboardSummary,
   ExperimentComparison,
-  ExperimentListResponse,
-  PaperListResponse,
   QueryRequest,
   QueryResponse,
   StreamErrorPayload,
@@ -73,12 +71,6 @@ export async function fetchTelemetrySummary(
   });
 }
 
-export async function fetchExperiments(signal?: AbortSignal): Promise<ExperimentListResponse> {
-  return fetchJson<ExperimentListResponse>("/api/v1/experiments?page=1&page_size=100", {
-    signal
-  });
-}
-
 export async function fetchExperimentComparison(
   idA: string,
   idB: string,
@@ -86,12 +78,6 @@ export async function fetchExperimentComparison(
 ): Promise<ExperimentComparison> {
   const params = new URLSearchParams({ a: idA, b: idB });
   return fetchJson<ExperimentComparison>(`/api/v1/experiments/compare?${params.toString()}`, {
-    signal
-  });
-}
-
-export async function fetchPapers(pageSize = 20, signal?: AbortSignal): Promise<PaperListResponse> {
-  return fetchJson<PaperListResponse>(`/api/v1/papers/?page=1&page_size=${pageSize}`, {
     signal
   });
 }

@@ -45,6 +45,10 @@ async def test_spa_mount_serves_frontend_and_preserves_api_404(tmp_path: Path) -
         assert asset_resp.status_code == 200
         assert "solomon" in asset_resp.text
 
+        missing_asset = await client.get("/assets/missing.js")
+        assert missing_asset.status_code == 404
+        assert "SOLOMON_SPA" not in missing_asset.text
+
         api_missing = await client.get("/api/v1/nonexistent")
         assert api_missing.status_code == 404
         assert "application/json" in api_missing.headers["content-type"]
