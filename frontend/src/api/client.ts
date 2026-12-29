@@ -235,7 +235,6 @@ export async function streamQuery(
   }
 
   if (!receivedDone) {
-    const fallback = await postQuery(payload, handlers.signal);
-    handlers.onDone(fallback);
+    throw new ApiError(502, "Stream closed before completion without a final answer.");
   }
 }

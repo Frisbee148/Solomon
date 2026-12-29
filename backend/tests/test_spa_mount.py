@@ -23,8 +23,15 @@ async def test_spa_mount_serves_frontend_and_preserves_api_404(tmp_path: Path) -
     settings = Settings(database_url="postgresql+psycopg://unused:unused@localhost:5434/unused")
     app = create_app(settings=settings, otel_exporter="none", frontend_dist_dir=dist_dir)
 
+    @app.get("/api/v1/late-route")
+    async def late_route() -> dict[str, str]:
+        return {"status": "reachable"}
+
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        late_resp = await client.get("/api/v1/late-route")
+        assert late_resp.status_code == 200
+        assert late_resp.json() == {"status": "reachable"}
         root_resp = await client.get("/")
         assert root_resp.status_code == 200
         assert "text/html" in root_resp.headers["content-type"]

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { Activity, AlertCircle, Clock, Flame, Zap } from "lucide-react";
 import {
   Bar,
@@ -31,41 +31,41 @@ export function SystemSection({ system, windowHours }: SystemSectionProps) {
   const [telemetry, setTelemetry] = useState<TelemetrySummary>(system.telemetry);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const abortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
+    setError(null);
     if (coldFilter === "all") {
       setTelemetry(system.telemetry);
-      setError(null);
+      setLoading(false);
+      return;
     }
-  }, [system.telemetry, coldFilter]);
 
-  useEffect(() => {
-    return () => {
-      abortRef.current?.abort();
-    };
-  }, []);
-
-  async function handleFilterChange(next: ColdStartFilter): Promise<void> {
-    setColdFilter(next);
-    setError(null);
-    abortRef.current?.abort();
     const controller = new AbortController();
-    abortRef.current = controller;
     setLoading(true);
-    try {
-      const updated = await fetchTelemetrySummary(windowHours, next, controller.signal);
-      setTelemetry(updated);
-    } catch (err) {
-      if (controller.signal.aborted) {
-        return;
-      }
-      setError(err instanceof Error ? err.message : "Failed to load telemetry");
-    } finally {
-      if (!controller.signal.aborted) {
-        setLoading(false);
-      }
-    }
+    void fetchTelemetrySummary(windowHours, coldFilter, controller.signal)
+      .then((updated) => {
+        if (!controller.signal.aborted) {
+          setTelemetry(updated);
+        }
+      })
+      .catch((err) => {
+        if (!controller.signal.aborted) {
+          setError(err instanceof Error ? err.message : "Failed to load telemetry");
+        }
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) {
+          setLoading(false);
+        }
+      });
+
+    return () => {
+      controller.abort();
+    };
+  }, [coldFilter, windowHours, system.telemetry]);
+
+  function handleFilterChange(next: ColdStartFilter): void {
+    setColdFilter(next);
   }
 
   const summaryLatencyData = [

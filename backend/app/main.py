@@ -12,11 +12,13 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Literal
 
-from fastapi import FastAPI, HTTPException, Response
+from fastapi import FastAPI, Request, Response
+from fastapi.exception_handlers import http_exception_handler
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from opentelemetry.sdk.trace.export import SpanExporter
 from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.api.v1.experiments import get_experiment_runner
@@ -517,15 +519,23 @@ def create_app(
                 name="frontend-assets",
             )
 
-        @fastapi_app.get("/{full_path:path}", include_in_schema=False)
-        async def serve_spa(full_path: str) -> Response:
-            if _is_reserved_spa_path(full_path):
-                raise HTTPException(status_code=404, detail="Not Found")
-            if full_path:
-                candidate = (resolved_dist / full_path).resolve()
-                if candidate.is_relative_to(resolved_dist) and candidate.is_file():
-                    return FileResponse(candidate)
-            return FileResponse(index_file)
+        @fastapi_app.exception_handler(StarletteHTTPException)
+        async def spa_http_exception_handler(
+            request: Request,
+            exc: StarletteHTTPException,
+        ) -> Response:
+            if (
+                exc.status_code == 404
+                and request.method in ("GET", "HEAD")
+                and not _is_reserved_spa_path(request.url.path)
+            ):
+                relative_path = request.url.path.lstrip("/")
+                if relative_path:
+                    candidate = (resolved_dist / relative_path).resolve()
+                    if candidate.is_relative_to(resolved_dist) and candidate.is_file():
+                        return FileResponse(candidate)
+                return FileResponse(index_file)
+            return await http_exception_handler(request, exc)
 
     limiter = SlidingWindowRateLimiter(
         max_requests=resolved_settings.rate_limit_rpm,

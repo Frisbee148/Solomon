@@ -1,12 +1,13 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { ApiError, streamQuery } from "../api/client";
 import { ComparisonSection } from "../components/ComparisonSection";
 import { CostSection } from "../components/CostSection";
 import { GenerationSection } from "../components/GenerationSection";
 import { OverviewSection } from "../components/OverviewSection";
 import { ResearchChat } from "../components/ResearchChat";
-import { RetrievalSection } from "../components/RetrievalSection";
+import { RetrievalSection, buildRetrievalChartModel } from "../components/RetrievalSection";
 import { SystemSection } from "../components/SystemSection";
 import type {
   DashboardSummary,
@@ -401,6 +402,11 @@ describe("Dashboard Sections", () => {
     expect(screen.getAllByText("N/A").length).toBeGreaterThanOrEqual(2);
     expect(screen.getByText("$0.0000")).toBeInTheDocument();
     expect(screen.getByText("$0.0012")).toBeInTheDocument();
+    expect(screen.getByText("+$0.0012")).toBeInTheDocument();
+    expect(screen.getByText("80.0 ms")).toBeInTheDocument();
+    expect(screen.getByText("140.0 ms")).toBeInTheDocument();
+    expect(screen.getByText("+60.0 ms")).toBeInTheDocument();
+    expect(screen.getByText("+75.0%")).toBeInTheDocument();
   });
 
   it("ResearchChat streams SSE answer and opens citation detail drawer when clicking [C1]", async () => {
@@ -571,5 +577,208 @@ describe("Dashboard Sections", () => {
     rerender(<CostSection cost={DASHBOARD_SUMMARY.cost} experiments={DASHBOARD_SUMMARY.experiments} />);
     expect(screen.getAllByText("$0.0012").length).toBeGreaterThanOrEqual(1);
     expect(screen.getAllByText("$0.0000").length).toBeGreaterThanOrEqual(1);
+  });
+
+  it("streamQuery throws ApiError without calling /api/v1/query/ when SSE closes without done", async () => {
+    const fetchMock = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue(
+        makeSseResponse(['event: token\ndata: {"delta":"Partial answer"}\n\n'])
+      );
+    const tokens: string[] = [];
+
+    await expect(
+      streamQuery(
+        { query: "Test", mode: "hybrid_rerank", top_k: 5 },
+        {
+          onToken: (delta) => tokens.push(delta),
+          onDone: vi.fn()
+        }
+      )
+    ).rejects.toBeInstanceOf(ApiError);
+
+    expect(tokens).toEqual(["Partial answer"]);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0][0]).toBe("/api/v1/query/stream");
+  });
+
+  it("RetrievalSection keys series by experiment_id and disambiguates duplicate config_id labels", () => {
+    const model = buildRetrievalChartModel(
+      [
+        {
+          experiment_id: "aaaaaaaa-1111-1111-1111-111111111111",
+          name: "Dev Run",
+          config_id: "hybrid_rerank_top10",
+          dataset_version: "v1",
+          dataset_split: "dev",
+          status: "completed",
+          retrieval_mode: "hybrid_rerank",
+          metrics: { "recall@5": 0.4, "recall@10": 0.6, "recall@20": 0.7, "recall@50": 0.8 },
+          created_at: "2026-12-28T10:00:00Z"
+        },
+        {
+          experiment_id: "bbbbbbbb-2222-2222-2222-222222222222",
+          name: "Test Run",
+          config_id: "hybrid_rerank_top10",
+          dataset_version: "v1",
+          dataset_split: "test",
+          status: "completed",
+          retrieval_mode: "hybrid_rerank",
+          metrics: { "recall@5": 0.55, "recall@10": 0.75, "recall@20": 0.85, "recall@50": 0.92 },
+          created_at: "2026-12-28T11:00:00Z"
+        }
+      ],
+      "recall"
+    );
+
+    expect(model.series).toHaveLength(2);
+    expect(model.series[0].dataKey).toBe("aaaaaaaa-1111-1111-1111-111111111111");
+    expect(model.series[1].dataKey).toBe("bbbbbbbb-2222-2222-2222-222222222222");
+    expect(model.series[0].label).not.toBe(model.series[1].label);
+
+    const k10Row = model.chartData.find((row) => row.k === "K=10");
+    expect(k10Row?.["aaaaaaaa-1111-1111-1111-111111111111"]).toBe(0.6);
+    expect(k10Row?.["bbbbbbbb-2222-2222-2222-222222222222"]).toBe(0.75);
+  });
+
+  it("SystemSection refetches active cold_start filter when windowHours or system.telemetry refreshes", async () => {
+    const user = userEvent.setup();
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      const is168 = url.includes("window_hours=168");
+      return new Response(
+        JSON.stringify({
+          ...TELEMETRY_SUMMARY,
+          window_hours: is168 ? 168 : 24,
+          cold_start_filter: true,
+          total_requests: is168 ? 7 : 3
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    });
+
+    const { rerender } = render(
+      <SystemSection system={DASHBOARD_SUMMARY.system} windowHours={24} />
+    );
+    await user.click(screen.getByRole("button", { name: /cold start/i }));
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/v1/telemetry/summary?window_hours=24&cold_start=true",
+        expect.anything()
+      );
+    });
+
+    rerender(<SystemSection system={DASHBOARD_SUMMARY.system} windowHours={168} />);
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/v1/telemetry/summary?window_hours=168&cold_start=true",
+        expect.anything()
+      );
+    });
+
+    const callsAfterWindow = fetchMock.mock.calls.length;
+    const refreshedSystem = {
+      ...DASHBOARD_SUMMARY.system,
+      telemetry: { ...TELEMETRY_SUMMARY, generated_at: "2026-12-28T11:00:00Z" }
+    };
+    rerender(<SystemSection system={refreshedSystem} windowHours={168} />);
+    await waitFor(() => {
+      expect(fetchMock.mock.calls.length).toBeGreaterThan(callsAfterWindow);
+    });
+    expect(fetchMock.mock.calls[fetchMock.mock.calls.length - 1][0]).toBe(
+      "/api/v1/telemetry/summary?window_hours=168&cold_start=true"
+    );
+  });
+
+  it("ResearchChat shows Incomplete badge after mid-stream error, separates llm_ttft from stacked bar, and aborts on unmount", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      makeSseResponse([
+        'event: token\ndata: {"delta":"Partial streamed text"}\n\n',
+        'event: error\ndata: {"error_type":"LLMTimeoutError","detail":"Upstream timed out","status_code":504}\n\n'
+      ])
+    );
+
+    render(<ResearchChat indexedPaperCount={26} />);
+    await user.type(screen.getByPlaceholderText(/ask a research question/i), "Explain LoRA");
+    await user.click(screen.getByRole("button", { name: /ask/i }));
+
+    expect(await screen.findByText(/Upstream timed out/i)).toBeInTheDocument();
+    expect(screen.getByText("Incomplete")).toBeInTheDocument();
+    expect(screen.queryByText("Streaming…")).not.toBeInTheDocument();
+
+    const completedResult: QueryResponse = {
+      query: "Explain LoRA",
+      mode: "hybrid_rerank",
+      answer: "LoRA adapts low-rank matrices [C1].",
+      citations: [],
+      abstained: false,
+      stage_latencies_ms: {
+        query_embedding: 10.0,
+        bm25: 5.0,
+        llm_ttft: 90.0,
+        llm_generation: 240.0,
+        end_to_end: 255.0
+      },
+      input_tokens: 100,
+      output_tokens: 20,
+      model: "Qwen/Qwen2.5-7B-Instruct",
+      provider: "huggingface",
+      cache_hit: false,
+      applied_filters: {},
+      rewritten_query: "Explain LoRA",
+      verification: null
+    };
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      makeSseResponse([`event: done\ndata: ${JSON.stringify(completedResult)}\n\n`])
+    );
+    await user.click(screen.getByRole("button", { name: /ask/i }));
+
+    const stageBar = await screen.findByTestId("stage-latency-bar");
+    expect(within(stageBar).queryByTitle(/LLM TTFT/i)).not.toBeInTheDocument();
+    expect(within(stageBar).getByTitle(/LLM Generation/i)).toBeInTheDocument();
+    expect(screen.getByText(/TTFT:/i)).toBeInTheDocument();
+    expect(screen.getByText("90.0 ms")).toBeInTheDocument();
+
+    let capturedSignal: AbortSignal | undefined;
+    vi.spyOn(globalThis, "fetch").mockImplementationOnce((_url, init) => {
+      capturedSignal = init?.signal ?? undefined;
+      return new Promise<Response>(() => {});
+    });
+    const unmountView = render(<ResearchChat indexedPaperCount={26} />);
+    const inputs = screen.getAllByPlaceholderText(/ask a research question/i);
+    await user.type(inputs[inputs.length - 1], "In-flight query");
+    const buttons = screen.getAllByRole("button", { name: /ask/i });
+    await user.click(buttons[buttons.length - 1]);
+    await waitFor(() => {
+      expect(capturedSignal).toBeDefined();
+    });
+    unmountView.unmount();
+    expect(capturedSignal?.aborted).toBe(true);
+  });
+
+  it("GenerationSection falls back to by_experiment[0] when latest_experiment_id is absent", () => {
+    render(
+      <GenerationSection
+        generation={{
+          ...DASHBOARD_SUMMARY.generation,
+          latest_experiment_id: "99999999-9999-9999-9999-999999999999",
+          faithfulness: 0.11,
+          ragas_error: "Top-level error",
+          by_experiment: [
+            {
+              ...DASHBOARD_SUMMARY.generation.by_experiment[0],
+              faithfulness: 0.88,
+              ragas_error: "Fallback row error"
+            }
+          ]
+        }}
+      />
+    );
+
+    const select = screen.getByRole("combobox");
+    expect(select).toHaveValue(DASHBOARD_SUMMARY.generation.by_experiment[0].experiment_id);
+    expect(screen.getByText("0.880")).toBeInTheDocument();
+    expect(screen.getByText("Fallback row error")).toBeInTheDocument();
   });
 });

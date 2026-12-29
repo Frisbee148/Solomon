@@ -40,7 +40,9 @@ export function GenerationSection({ generation }: GenerationSectionProps) {
   );
 
   const activeRow =
-    generation.by_experiment.find((item) => item.experiment_id === selectedExpId) ?? null;
+    generation.by_experiment.find((item) => item.experiment_id === selectedExpId) ??
+    generation.by_experiment[0] ??
+    null;
 
   const metricSource = activeRow ?? generation;
   const activeRagasError = activeRow ? activeRow.ragas_error : generation.ragas_error;

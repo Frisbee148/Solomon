@@ -1,4 +1,4 @@
-import { type FormEvent, type ReactNode, useMemo, useRef, useState } from "react";
+import { type FormEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   BookOpen,
@@ -94,6 +94,12 @@ export function ResearchChat({ indexedPaperCount }: ResearchChatProps) {
 
   const abortRef = useRef<AbortController | null>(null);
 
+  useEffect(() => {
+    return () => {
+      abortRef.current?.abort();
+    };
+  }, []);
+
   const citationByMarker = useMemo(() => {
     const map = new Map<string, CitationSchema>();
     for (const citation of result?.citations ?? []) {
@@ -128,8 +134,14 @@ export function ResearchChat({ indexedPaperCount }: ResearchChatProps) {
       return [];
     }
     return Object.entries(result.stage_latencies_ms).filter(
-      ([stage, val]) => stage !== "end_to_end" && isFiniteNumber(val) && val > 0
+      ([stage, val]) =>
+        stage !== "end_to_end" && stage !== "llm_ttft" && isFiniteNumber(val) && val > 0
     ) as [string, number][];
+  }, [result]);
+
+  const ttftMs = useMemo(() => {
+    const raw = result?.stage_latencies_ms["llm_ttft"];
+    return isFiniteNumber(raw) && raw > 0 ? raw : null;
   }, [result]);
 
   const totalStageSum = useMemo(
@@ -372,11 +384,15 @@ export function ResearchChat({ indexedPaperCount }: ResearchChatProps) {
                   <span className="rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 font-mono text-[11px] text-slate-600">
                     {result.mode}
                   </span>
-                ) : (
+                ) : loading ? (
                   <span className="inline-flex items-center gap-1 rounded-full bg-indigo-50 px-2 py-0.5 text-[11px] font-medium text-indigo-700">
                     Streaming…
                   </span>
-                )}
+                ) : streamingText ? (
+                  <span className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-700">
+                    Incomplete
+                  </span>
+                ) : null}
                 {result?.cache_hit ? (
                   <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700">
                     Cache Hit
@@ -486,37 +502,52 @@ export function ResearchChat({ indexedPaperCount }: ResearchChatProps) {
               </div>
             ) : null}
 
-            {result && stageEntries.length > 0 ? (
+            {result && (stageEntries.length > 0 || ttftMs !== null) ? (
               <div className="border-t border-slate-100 pt-3">
-                <div className="flex items-center justify-between text-[11px] font-medium uppercase tracking-wide text-slate-500">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-medium uppercase tracking-wide text-slate-500">
                   <span>Per-Stage Latency Breakdown</span>
-                  <span>
-                    E2E: <MetricValue value={result.stage_latencies_ms["end_to_end"]} format="ms" />
-                  </span>
+                  <div className="flex flex-wrap items-center gap-3 normal-case">
+                    {ttftMs !== null ? (
+                      <span>
+                        TTFT: <MetricValue value={ttftMs} format="ms" decimals={1} />
+                      </span>
+                    ) : null}
+                    <span>
+                      E2E:{" "}
+                      <MetricValue value={result.stage_latencies_ms["end_to_end"]} format="ms" />
+                    </span>
+                  </div>
                 </div>
-                <div className="mt-2 flex h-3 w-full overflow-hidden rounded-full bg-slate-100">
-                  {stageEntries.map(([stage, val], idx) => (
+                {stageEntries.length > 0 ? (
+                  <>
                     <div
-                      key={stage}
-                      title={`${formatStageLabel(stage)}: ${val.toFixed(1)} ms`}
-                      style={{ width: `${Math.max((val / totalStageSum) * 100, 2)}%` }}
-                      className={STAGE_BAR_COLORS[idx % STAGE_BAR_COLORS.length]}
-                    />
-                  ))}
-                </div>
-                <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-slate-600">
-                  {stageEntries.map(([stage, val], idx) => (
-                    <div key={stage} className="inline-flex items-center gap-1.5">
-                      <span
-                        className={`h-2 w-2 rounded-full ${
-                          STAGE_BAR_COLORS[idx % STAGE_BAR_COLORS.length]
-                        }`}
-                      />
-                      <span>{formatStageLabel(stage)}:</span>
-                      <MetricValue value={val} format="ms" decimals={1} />
+                      data-testid="stage-latency-bar"
+                      className="mt-2 flex h-3 w-full overflow-hidden rounded-full bg-slate-100"
+                    >
+                      {stageEntries.map(([stage, val], idx) => (
+                        <div
+                          key={stage}
+                          title={`${formatStageLabel(stage)}: ${val.toFixed(1)} ms`}
+                          style={{ width: `${Math.max((val / totalStageSum) * 100, 2)}%` }}
+                          className={STAGE_BAR_COLORS[idx % STAGE_BAR_COLORS.length]}
+                        />
+                      ))}
                     </div>
-                  ))}
-                </div>
+                    <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-slate-600">
+                      {stageEntries.map(([stage, val], idx) => (
+                        <div key={stage} className="inline-flex items-center gap-1.5">
+                          <span
+                            className={`h-2 w-2 rounded-full ${
+                              STAGE_BAR_COLORS[idx % STAGE_BAR_COLORS.length]
+                            }`}
+                          />
+                          <span>{formatStageLabel(stage)}:</span>
+                          <MetricValue value={val} format="ms" decimals={1} />
+                        </div>
+                      ))}
+                    </div>
+                  </>
+                ) : null}
               </div>
             ) : null}
           </div>

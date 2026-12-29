@@ -9,7 +9,7 @@ import {
   XAxis,
   YAxis
 } from "recharts";
-import type { DashboardRetrievalSection } from "../types/api";
+import type { DashboardRetrievalModeMetrics, DashboardRetrievalSection } from "../types/api";
 import { isFiniteNumber } from "../utils/format";
 import { MetricValue } from "./MetricValue";
 
@@ -25,6 +25,48 @@ const METRIC_FAMILIES = [
   { key: "ndcg", label: "nDCG@K" },
   { key: "map", label: "MAP@K" }
 ] as const;
+
+export type RetrievalMetricFamily = (typeof METRIC_FAMILIES)[number]["key"];
+
+export interface RetrievalSeriesDescriptor {
+  dataKey: string;
+  label: string;
+}
+
+export function buildRetrievalChartModel(
+  modes: DashboardRetrievalModeMetrics[],
+  selectedFamily: RetrievalMetricFamily
+): {
+  chartData: Record<string, string | number | null>[];
+  series: RetrievalSeriesDescriptor[];
+} {
+  const configCounts = new Map<string, number>();
+  for (const mode of modes) {
+    configCounts.set(mode.config_id, (configCounts.get(mode.config_id) ?? 0) + 1);
+  }
+
+  const series: RetrievalSeriesDescriptor[] = modes.map((mode) => {
+    const isDuplicate = (configCounts.get(mode.config_id) ?? 0) > 1;
+    const label = isDuplicate
+      ? `${mode.config_id} (${mode.dataset_split} · ${mode.experiment_id.slice(0, 6)})`
+      : mode.config_id;
+    return {
+      dataKey: mode.experiment_id,
+      label
+    };
+  });
+
+  const chartData = KS.map((k) => {
+    const row: Record<string, string | number | null> = { k: `K=${k}` };
+    for (const mode of modes) {
+      const raw = mode.metrics[`${selectedFamily}@${k}`];
+      row[mode.experiment_id] = isFiniteNumber(raw) ? raw : null;
+    }
+    return row;
+  });
+
+  return { chartData, series };
+}
 
 const KS = [5, 10, 20, 50] as const;
 
@@ -43,15 +85,7 @@ export function RetrievalSection({ retrieval }: RetrievalSectionProps) {
     useState<(typeof METRIC_FAMILIES)[number]["key"]>("recall");
 
   const modes = retrieval.modes;
-
-  const chartData = KS.map((k) => {
-    const row: Record<string, string | number | null> = { k: `K=${k}` };
-    for (const mode of modes) {
-      const raw = mode.metrics[`${selectedFamily}@${k}`];
-      row[mode.config_id] = isFiniteNumber(raw) ? raw : null;
-    }
-    return row;
-  });
+  const { chartData, series } = buildRetrievalChartModel(modes, selectedFamily);
 
   return (
     <div className="space-y-6">
@@ -139,11 +173,11 @@ export function RetrievalSection({ retrieval }: RetrievalSectionProps) {
                   }
                 />
                 <Legend wrapperStyle={{ fontSize: "12px" }} />
-                {modes.map((mode, idx) => (
+                {series.map((entry, idx) => (
                   <Bar
-                    key={mode.experiment_id}
-                    dataKey={mode.config_id}
-                    name={mode.config_id}
+                    key={entry.dataKey}
+                    dataKey={entry.dataKey}
+                    name={entry.label}
                     fill={SERIES_COLORS[idx % SERIES_COLORS.length]}
                     radius={[3, 3, 0, 0]}
                   />
