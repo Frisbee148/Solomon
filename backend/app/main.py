@@ -9,10 +9,12 @@ import uuid
 from collections import deque
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Any, Literal
 
-from fastapi import FastAPI, Response
-from fastapi.responses import JSONResponse
+from fastapi import FastAPI, HTTPException, Response
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
 from opentelemetry.sdk.trace.export import SpanExporter
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
@@ -51,7 +53,25 @@ _RATE_LIMIT_EXEMPT_PATHS: frozenset[str] = frozenset(
     {"/health", "/ready", "/metrics", "/api/v1/health", "/api/v1/ready"}
 )
 _TIMEOUT_EXEMPT_PATHS: frozenset[str] = frozenset({"/api/v1/experiments/run"})
+_RESERVED_SPA_PREFIXES: tuple[str, ...] = (
+    "/api",
+    "/metrics",
+    "/health",
+    "/ready",
+    "/docs",
+    "/redoc",
+    "/openapi.json",
+)
+_DEFAULT_FRONTEND_DIST_DIR = Path(__file__).resolve().parents[2] / "frontend" / "dist"
 _MAX_TRACKED_CLIENTS = 10_000
+
+
+def _is_reserved_spa_path(path: str) -> bool:
+    normalized = "/" + path.lstrip("/")
+    return any(
+        normalized == prefix or normalized.startswith(f"{prefix}/")
+        for prefix in _RESERVED_SPA_PREFIXES
+    )
 
 
 class SlidingWindowRateLimiter:
@@ -286,6 +306,7 @@ def create_app(
     otel_exporter: Literal["none", "console"] | None = None,
     span_exporter: SpanExporter | None = None,
     rate_limit_clock: Callable[[], float] | None = None,
+    frontend_dist_dir: Path | None = None,
 ) -> FastAPI:
     resolved_settings = settings if settings is not None else get_settings()
     logger = configure_json_logging(level="INFO")
@@ -482,6 +503,29 @@ def create_app(
     async def prometheus_metrics() -> Response:
         payload, content_type = metrics.render_prometheus()
         return Response(content=payload, media_type=content_type)
+
+    resolved_dist = (
+        frontend_dist_dir if frontend_dist_dir is not None else _DEFAULT_FRONTEND_DIST_DIR
+    ).resolve()
+    index_file = resolved_dist / "index.html"
+    if index_file.is_file():
+        assets_dir = resolved_dist / "assets"
+        if assets_dir.is_dir():
+            fastapi_app.mount(
+                "/assets",
+                StaticFiles(directory=str(assets_dir)),
+                name="frontend-assets",
+            )
+
+        @fastapi_app.get("/{full_path:path}", include_in_schema=False)
+        async def serve_spa(full_path: str) -> Response:
+            if _is_reserved_spa_path(full_path):
+                raise HTTPException(status_code=404, detail="Not Found")
+            if full_path:
+                candidate = (resolved_dist / full_path).resolve()
+                if candidate.is_relative_to(resolved_dist) and candidate.is_file():
+                    return FileResponse(candidate)
+            return FileResponse(index_file)
 
     limiter = SlidingWindowRateLimiter(
         max_requests=resolved_settings.rate_limit_rpm,

@@ -69,10 +69,10 @@ Consolidated from [README.md](file:///home/casp1an/Code/Solomon/README.md) and t
 - [x] `/api/v1/experiments` and `/api/v1/dashboard` APIs distinguishing `null` from `0`
 
 ## M9 — React/Vite Research Q&A & Evaluation Dashboard (Task 9)
-- [ ] Interactive Research Q&A UI with streaming responses, mode selector, abstention banner, stage latencies, and clickable `[C1]` citation drawer
-- [ ] Evaluation Dashboard with all 6 sections backed exclusively by stored data: Overview, Retrieval Performance, Generation Quality, System Performance, Cost Analysis, Side-by-Side Experiment Comparison
-- [ ] Explicit `N/A (not measured)` rendering distinguishing missing values from `0.0`
-- [ ] Automated Vitest UI tests
+- [x] Interactive Research Q&A UI with streaming responses, mode selector, abstention banner, stage latencies, and clickable `[C1]` citation drawer
+- [x] Evaluation Dashboard with all 6 sections backed exclusively by stored data: Overview, Retrieval Performance, Generation Quality, System Performance, Cost Analysis, Side-by-Side Experiment Comparison
+- [x] Explicit `N/A (not measured)` rendering distinguishing missing values from `0.0`
+- [x] Automated Vitest UI tests
 
 ## M10 — Load Testing & Corpus Benchmarking (Tasks 10 & 11)
 - [ ] Locust suite for `1`, `10`, `25`, `50` concurrent users + stress profile
